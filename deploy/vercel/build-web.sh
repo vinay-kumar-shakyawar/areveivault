@@ -7,8 +7,13 @@ export PATH="$HOME/.cargo/bin:$PATH"
 bash scripts/build-wasm.sh
 pnpm --filter web build
 
+# The install guide's download button serves the extension zip from this site, so build and package
+# it here (it reuses the WASM core built above).
+pnpm --filter extension package
+EXTENSION_ZIP="$(ls "$PWD"/extension/dist/arevei-vault-chrome-*.zip)"
+
 # Landing page shares the app's origin: same-origin links, assets under /welcome/.
-APP_URL=/ ASSET_BASE=/welcome/ GTM_ID=GTM-PL2X5WDJ node landing/build.mjs
+APP_URL=/ ASSET_BASE=/welcome/ GTM_ID=GTM-PL2X5WDJ EXTENSION_ZIP_FILE="$EXTENSION_ZIP" node landing/build.mjs
 mkdir -p web/dist/welcome
 cp -r landing/dist/. web/dist/welcome/
 rm -f web/dist/welcome/_headers

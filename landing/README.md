@@ -29,7 +29,7 @@ FROM selfhost_requests WHERE handled_at IS NULL ORDER BY created_at DESC;
 A web page can't install a browser extension by itself: every browser requires the user to confirm on a store listing, or to load the files by hand. The page offers both.
 
 - **Store buttons.** Set `EDGE_EXTENSION_URL` to the Edge Add-ons listing for an "Add to Edge" button, and `EXTENSION_URL` to the Chrome Web Store listing for "Add to Chrome". Each button is left out of the build while its variable is unset.
-- **Install from GitHub.** `install-extension.html` is a five-step guide for loading the extension unpacked in Edge, Chrome or Brave. It is always built, and the landing page links to it from the setup steps and the footer. Its download button points at `EXTENSION_ZIP_URL`, which defaults to `arevei-vault-extension.zip` on the latest GitHub release. That link returns 404 until the first `v*` tag has been released.
+- **Install from GitHub.** `install-extension.html` is a five-step guide for loading the extension unpacked in Edge, Chrome or Brave. It is always built, and the landing page links to it from the setup steps and the footer. Its download button serves `arevei-vault-extension.zip` from the site itself: the Vercel web build (`deploy/vercel/build-web.sh`) packages the extension and passes the zip as `EXTENSION_ZIP_FILE`, so the file is at `/welcome/arevei-vault-extension.zip` and always matches the deployed commit. A standalone landing build links to the same file on `SITE_URL`. Set `EXTENSION_ZIP_URL` to point the button somewhere else.
 
 Publishing the extension is described in [extension/README.md](../extension/README.md).
 

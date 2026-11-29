@@ -30,7 +30,7 @@ pnpm --filter extension package      # release build + dist/arevei-vault-{chrome
 
 `package.mjs` refuses to zip an E2E or `--dev` build and prints each archive's SHA-256. Bump `version` in `package.json` before every upload: the stores reject a repeated version.
 
-Pushing a `v*` tag makes CI build the same zip and attach it to the GitHub release as `arevei-vault-extension.zip` (with `SHA256SUMS`), so a machine without Rust can take the store upload from there. That file is also what the landing page's manual-install guide downloads.
+Pushing a `v*` tag makes CI build the same zip and attach it to the GitHub release as `arevei-vault-extension.zip` (with `SHA256SUMS`), so a machine without Rust can take the store upload from there. The landing page's manual-install guide does not use the release: the Vercel web build packages the extension and serves the zip from `/welcome/arevei-vault-extension.zip`.
 
 | Store | Upload | Notes |
 |---|---|---|

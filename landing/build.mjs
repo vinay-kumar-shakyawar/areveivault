@@ -4,8 +4,10 @@
 // Env: APP_URL (default https://vault.arevei.com; "/" for same-origin links; the self-hosting
 // request form posts to APP_URL/api/v1/contact/self-host), EDGE_EXTENSION_URL and EXTENSION_URL (the
 // Edge Add-ons and Chrome Web Store listings; the "Add to Edge" / "Add to Chrome" buttons are left
-// out while unset), EXTENSION_ZIP_URL (the extension zip for the manual-install guide; default: the
-// latest GitHub release), ASSET_BASE (default "": relative
+// out while unset), EXTENSION_ZIP_FILE (path to the packaged extension zip; it is copied next to the
+// page as arevei-vault-extension.zip and the install guide's button downloads it from there),
+// EXTENSION_ZIP_URL (overrides the button's link; default: SITE_URL/arevei-vault-extension.zip, or
+// the copied file when EXTENSION_ZIP_FILE is set), ASSET_BASE (default "": relative
 // assets; e.g. "/welcome/" when the page is served from a subfolder of the web app's origin),
 // SITE_URL (the public address of this page, default https://vault.arevei.com/welcome; link previews
 // need absolute URLs, so og:url and og:image are built from it),
@@ -26,13 +28,19 @@ const EXTENSION_URL = (process.env.EXTENSION_URL || "").trim();
 if (EXTENSION_URL && !/^https:\/\/[^\s"<>]+$/.test(EXTENSION_URL)) throw new Error("EXTENSION_URL must be an https:// URL");
 const EDGE_EXTENSION_URL = (process.env.EDGE_EXTENSION_URL || "").trim();
 const REPO_URL = "https://github.com/vinay-kumar-shakyawar/areveivault";
-const EXTENSION_ZIP_URL = (process.env.EXTENSION_ZIP_URL || `${REPO_URL}/releases/latest/download/arevei-vault-extension.zip`).trim();
-for (const [k, v] of Object.entries({ EDGE_EXTENSION_URL, EXTENSION_ZIP_URL })) {
-  if (v && !/^https:\/\/[^\s"<>]+$/.test(v)) throw new Error(`${k} must be an https:// URL`);
-}
 const ASSET_BASE = process.env.ASSET_BASE || "";
 const SITE_URL = (process.env.SITE_URL || "https://vault.arevei.com/welcome").trim().replace(/\/$/, "");
 if (!/^https:\/\/[^\s"<>]+$/.test(SITE_URL)) throw new Error("SITE_URL must be an https:// URL");
+// The install guide downloads the extension from this site, not from a GitHub release: a release
+// link is a 404 until a version tag has been published.
+const ZIP_NAME = "arevei-vault-extension.zip";
+const EXTENSION_ZIP_FILE = (process.env.EXTENSION_ZIP_FILE || "").trim();
+if (EXTENSION_ZIP_FILE && !existsSync(EXTENSION_ZIP_FILE)) throw new Error(`EXTENSION_ZIP_FILE not found: ${EXTENSION_ZIP_FILE}`);
+const zipOverride = (process.env.EXTENSION_ZIP_URL || "").trim();
+const EXTENSION_ZIP_URL = zipOverride || (EXTENSION_ZIP_FILE ? `${ASSET_BASE}${ZIP_NAME}` : `${SITE_URL}/${ZIP_NAME}`);
+for (const [k, v] of Object.entries({ EDGE_EXTENSION_URL, EXTENSION_ZIP_URL: zipOverride })) {
+  if (v && !/^https:\/\/[^\s"<>]+$/.test(v)) throw new Error(`${k} must be an https:// URL`);
+}
 const GTM_ID = (process.env.GTM_ID || "").trim();
 if (GTM_ID && !/^GTM-[A-Z0-9]+$/.test(GTM_ID)) throw new Error("GTM_ID must look like GTM-XXXXXXX");
 // Note: a tag manager runs third-party code with the page's origin. In the single-domain setup
@@ -52,7 +60,7 @@ for (const page of ["index.html", "install-extension.html", "thanks.html", "requ
     .replace(/<!--edge-->([\s\S]*?)<!--\/edge-->/g, EDGE_EXTENSION_URL ? "$1" : "")
     .replaceAll("{{EDGE_EXTENSION_URL}}", EDGE_EXTENSION_URL)
     .replaceAll("{{EXTENSION_ZIP_URL}}", EXTENSION_ZIP_URL)
-    .replaceAll("{{RELEASES_URL}}", `${REPO_URL}/releases`)
+    .replaceAll("{{REPO_URL}}", REPO_URL)
     .replaceAll("{{APP_URL}}", APP_URL)
     .replaceAll("{{SITE_URL}}", SITE_URL)
     .replaceAll("{{EXTENSION_URL}}", EXTENSION_URL)
@@ -67,6 +75,7 @@ copyFileSync(join(here, "launch-film-poster.jpg"), join(out, "launch-film-poster
 copyFileSync(join(here, "og-image.png"), join(out, "og-image.png"));
 copyFileSync(join(root, "packages/ui/src/tokens.css"), join(out, "tokens.css"));
 if (GTM_ID) copyFileSync(join(here, "gtm-init.js"), join(out, "gtm-init.js"));
+if (EXTENSION_ZIP_FILE) copyFileSync(EXTENSION_ZIP_FILE, join(out, ZIP_NAME));
 
 // Self-hosted fonts from the web app's @fontsource packages (no Google Fonts / CDNs).
 const fontDirs = [

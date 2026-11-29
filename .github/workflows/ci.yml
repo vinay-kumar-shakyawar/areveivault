@@ -173,8 +173,9 @@ jobs:
         run: |
           cp web/dist/bundle-hashes.json bundle-hashes.json
           # manifest.json at the zip root: the layout the Edge Add-ons and Chrome stores require,
-          # and what "Load unpacked" expects after unzipping. The fixed name gives the landing
-          # page's install guide a stable releases/latest/download link.
+          # and what "Load unpacked" expects after unzipping. The fixed name gives a
+          # stable releases/latest/download link. (The landing page's install guide serves its own
+          # copy, built by deploy/vercel/build-web.sh.)
           node extension/package.mjs
           cp extension/dist/arevei-vault-chrome-*.zip arevei-vault-extension.zip
           sha256sum arevei-vault-extension.zip >> SHA256SUMS
