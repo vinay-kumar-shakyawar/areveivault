@@ -7,6 +7,8 @@
 // out while unset), EXTENSION_ZIP_URL (the extension zip for the manual-install guide; default: the
 // latest GitHub release), ASSET_BASE (default "": relative
 // assets; e.g. "/welcome/" when the page is served from a subfolder of the web app's origin),
+// SITE_URL (the public address of this page, default https://vault.arevei.com/welcome; link previews
+// need absolute URLs, so og:url and og:image are built from it),
 // GTM_ID (a Google Tag Manager container id, e.g. GTM-XXXXXXX; adds the tag and loosens the CSP for
 // it. Unset: no JavaScript at all).
 
@@ -29,6 +31,8 @@ for (const [k, v] of Object.entries({ EDGE_EXTENSION_URL, EXTENSION_ZIP_URL })) 
   if (v && !/^https:\/\/[^\s"<>]+$/.test(v)) throw new Error(`${k} must be an https:// URL`);
 }
 const ASSET_BASE = process.env.ASSET_BASE || "";
+const SITE_URL = (process.env.SITE_URL || "https://vault.arevei.com/welcome").trim().replace(/\/$/, "");
+if (!/^https:\/\/[^\s"<>]+$/.test(SITE_URL)) throw new Error("SITE_URL must be an https:// URL");
 const GTM_ID = (process.env.GTM_ID || "").trim();
 if (GTM_ID && !/^GTM-[A-Z0-9]+$/.test(GTM_ID)) throw new Error("GTM_ID must look like GTM-XXXXXXX");
 // Note: a tag manager runs third-party code with the page's origin. In the single-domain setup
@@ -50,6 +54,7 @@ for (const page of ["index.html", "install-extension.html", "thanks.html", "requ
     .replaceAll("{{EXTENSION_ZIP_URL}}", EXTENSION_ZIP_URL)
     .replaceAll("{{RELEASES_URL}}", `${REPO_URL}/releases`)
     .replaceAll("{{APP_URL}}", APP_URL)
+    .replaceAll("{{SITE_URL}}", SITE_URL)
     .replaceAll("{{EXTENSION_URL}}", EXTENSION_URL)
     .replace(/href="(favicon\.svg|tokens\.css|styles\.css|install-extension\.html|fonts\/[^"]+)"/g, (_, f) => `href="${ASSET_BASE}${f}"`)
     .replace(/poster="(launch-film-poster\.jpg)"/g, (_, f) => `poster="${ASSET_BASE}${f}"`)
@@ -59,6 +64,7 @@ for (const page of ["index.html", "install-extension.html", "thanks.html", "requ
 }
 copyFileSync(join(here, "styles.css"), join(out, "styles.css"));
 copyFileSync(join(here, "launch-film-poster.jpg"), join(out, "launch-film-poster.jpg"));
+copyFileSync(join(here, "og-image.png"), join(out, "og-image.png"));
 copyFileSync(join(root, "packages/ui/src/tokens.css"), join(out, "tokens.css"));
 if (GTM_ID) copyFileSync(join(here, "gtm-init.js"), join(out, "gtm-init.js"));
 
@@ -105,7 +111,7 @@ writeFileSync(
 console.log(`built landing → ${out} (APP_URL=${APP_URL})`);
 
 if (process.argv.includes("--serve")) {
-  const types = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".jpg": "image/jpeg", ".woff2": "font/woff2" };
+  const types = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".jpg": "image/jpeg", ".png": "image/png", ".woff2": "font/woff2" };
   createServer((req, res) => {
     const path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname)).replace(/^([/\\])+/, "");
     let file = join(out, path || "index.html");
