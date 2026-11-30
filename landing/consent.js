@@ -42,7 +42,7 @@
 
   function forget() {
     // Drop the click id and the first-party cookies X's script sets.
-    var names = ["av_twclid", "_twclid", "_twpid"];
+    var names = ["av_twclid", "_twclid", "_twpid", "_twsid"];
     var parent = location.hostname.split(".").slice(-2).join(".");
     for (var i = 0; i < names.length; i++) {
       document.cookie = names[i] + "=; Path=/; Max-Age=0";
