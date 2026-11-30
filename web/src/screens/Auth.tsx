@@ -5,6 +5,7 @@ import { Button, Field, Input, Toggle } from "@arevei/ui";
 import { AuthLayout, ErrorNote } from "../components/AuthLayout";
 import { useStrength, StrengthView } from "../components/PasswordStrength";
 import { errorMessage, loginMfa, loginStart, signupConfirm, signupStart } from "../lib/app";
+import { reportSignupConversion } from "../lib/conversion";
 import { buildEmergencyKit, downloadBytes } from "../lib/emergencyKit";
 import { QrCode } from "../lib/qr";
 import { secretKeyStore } from "../lib/secretKeyStore";
@@ -165,6 +166,7 @@ function Signup({ onLogin }: { onLogin: () => void }) {
     try {
       settings.update({ rememberSecretKey: remember });
       await signupConfirm(pending!, email, code);
+      reportSignupConversion();
     } catch (e) {
       setError(errorMessage(e));
     } finally {

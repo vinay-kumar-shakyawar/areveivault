@@ -319,3 +319,15 @@ a { color: inherit; }
 .footer-links { display: flex; flex-wrap: wrap; gap: 12px 28px; }
 .footer-links a { color: var(--text-muted); text-decoration: none; font-size: 14px; }
 .footer-links a:hover { color: var(--text); }
+
+/* marketing-cookie consent (only built with X_PIXEL_ID; shown by consent.js) */
+.consent { position: fixed; left: 16px; right: 16px; bottom: 16px; z-index: 90; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; max-width: 720px; margin: 0 auto; padding: 16px 18px; border: 1px solid var(--border-input); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-modal); font-size: 14px; line-height: 1.5; }
+.consent[hidden] { display: none; }
+.consent p { flex: 1 1 320px; color: var(--text-muted); }
+.consent strong { color: var(--text); font-weight: 600; }
+.consent-actions { display: flex; gap: 8px; margin-left: auto; }
+.consent-reopen { padding: 0 16px 24px; text-align: center; }
+.consent-reopen button { padding: 4px 8px; border: 0; background: none; color: var(--text-muted); font: inherit; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.consent-reopen button:hover { color: var(--text); }
+.consent .btn { cursor: pointer; }
+.consent .btn-primary { border: 0; }

@@ -12,7 +12,11 @@
 // SITE_URL (the public address of this page, default https://vault.arevei.com/welcome; link previews
 // need absolute URLs, so og:url and og:image are built from it),
 // GTM_ID (a Google Tag Manager container id, e.g. GTM-XXXXXXX; adds the tag and loosens the CSP for
-// it. Unset: no JavaScript at all).
+// it. Unset: no Google tag),
+// X_PIXEL_ID (an X/Twitter ads pixel id, e.g. p3nyd; adds a marketing-cookie banner and loads the
+// pixel only after the visitor accepts, see consent.js), X_SIGNUP_EVENT (the pixel's sign-up event
+// id, e.g. tw-p3nyd-p3nyf; needs X_PIXEL_ID and builds signup-conversion.html, the page the app
+// frames after a sign-up). With GTM_ID and X_PIXEL_ID both unset the pages ship no JavaScript.
 
 import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -49,6 +53,27 @@ const gtmTags = GTM_ID
   ? `  <script src="${ASSET_BASE}gtm-init.js"></script>\n  <script async src="https://www.googletagmanager.com/gtm.js?id=${GTM_ID}"></script>\n`
   : "";
 
+const X_PIXEL_ID = (process.env.X_PIXEL_ID || "").trim();
+if (X_PIXEL_ID && !/^[a-z0-9]+$/.test(X_PIXEL_ID)) throw new Error("X_PIXEL_ID must look like p3nyd");
+const X_SIGNUP_EVENT = (process.env.X_SIGNUP_EVENT || "").trim();
+if (X_SIGNUP_EVENT && !/^tw-[a-z0-9]+-[a-z0-9]+$/.test(X_SIGNUP_EVENT)) throw new Error("X_SIGNUP_EVENT must look like tw-p3nyd-p3nyf");
+if (X_SIGNUP_EVENT && !X_PIXEL_ID) throw new Error("X_SIGNUP_EVENT needs X_PIXEL_ID");
+// The X pixel is third-party code too, and it sets marketing cookies, so it waits for consent:
+// consent.js shows the banner below and requests nothing from X until the visitor accepts.
+const consentTags = X_PIXEL_ID ? `  <script defer src="${ASSET_BASE}consent.js" data-x-pixel="${X_PIXEL_ID}"></script>
+` : "";
+const consentBanner = X_PIXEL_ID
+  ? `  <p class="consent-reopen"><button type="button" id="consent-open" hidden>Cookie settings</button></p>
+  <div class="consent" id="consent" role="region" aria-label="Cookie consent" hidden>
+    <p><strong>Marketing cookies.</strong> May we use a cookie from X (Twitter) to see which of our ads lead to sign-ups? It is never loaded inside your vault.</p>
+    <div class="consent-actions">
+      <button type="button" class="btn btn-sm btn-ghost" id="consent-decline">Decline</button>
+      <button type="button" class="btn btn-sm btn-primary" id="consent-accept">Accept</button>
+    </div>
+  </div>
+`
+  : "";
+
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, "fonts"), { recursive: true });
 
@@ -66,7 +91,8 @@ for (const page of ["index.html", "install-extension.html", "thanks.html", "requ
     .replaceAll("{{EXTENSION_URL}}", EXTENSION_URL)
     .replace(/href="(favicon\.svg|tokens\.css|styles\.css|install-extension\.html|fonts\/[^"]+)"/g, (_, f) => `href="${ASSET_BASE}${f}"`)
     .replace(/poster="(launch-film-poster\.jpg)"/g, (_, f) => `poster="${ASSET_BASE}${f}"`)
-    .replace("</head>", () => `${gtmTags}</head>`);
+    .replace("</head>", () => `${gtmTags}${consentTags}</head>`)
+    .replace("</body>", () => `${consentBanner}</body>`);
   if (html.includes("{{")) throw new Error(`unreplaced placeholder in ${page}`);
   writeFileSync(join(out, page), html);
 }
@@ -75,6 +101,18 @@ copyFileSync(join(here, "launch-film-poster.jpg"), join(out, "launch-film-poster
 copyFileSync(join(here, "og-image.png"), join(out, "og-image.png"));
 copyFileSync(join(root, "packages/ui/src/tokens.css"), join(out, "tokens.css"));
 if (GTM_ID) copyFileSync(join(here, "gtm-init.js"), join(out, "gtm-init.js"));
+if (X_PIXEL_ID) copyFileSync(join(here, "consent.js"), join(out, "consent.js"));
+// The sign-up conversion page: no tag manager, no banner, nothing but the one event. The app shows
+// it in a sandboxed iframe (web/src/lib/conversion.ts); the host must serve it with the headers
+// described in web/csp.txt.
+if (X_SIGNUP_EVENT) {
+  const page = readFileSync(join(here, "signup-conversion.html"), "utf8")
+    .replace('src="signup-conversion.js"', `src="${ASSET_BASE}signup-conversion.js"`)
+    .replaceAll("{{X_PIXEL_ID}}", X_PIXEL_ID)
+    .replaceAll("{{X_SIGNUP_EVENT}}", X_SIGNUP_EVENT);
+  writeFileSync(join(out, "signup-conversion.html"), page);
+  copyFileSync(join(here, "signup-conversion.js"), join(out, "signup-conversion.js"));
+}
 if (EXTENSION_ZIP_FILE) copyFileSync(EXTENSION_ZIP_FILE, join(out, ZIP_NAME));
 
 // Self-hosted fonts from the web app's @fontsource packages (no Google Fonts / CDNs).
@@ -101,17 +139,20 @@ writeFileSync(
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e8e8e8"/><stop offset=".5" stop-color="#a8a9ad"/><stop offset="1" stop-color="#d4d4d4"/></linearGradient></defs><rect width="32" height="32" rx="7" fill="#0a0a0a"/><path d="M16 4.5l9.5 3.6v7.2c0 5.9-4 10.2-9.5 12.3-5.5-2.1-9.5-6.4-9.5-12.3V8.1z" fill="none" stroke="url(#g)" stroke-width="1.8" stroke-linejoin="round"/><circle cx="16" cy="14" r="2.6" fill="url(#g)"/><path d="M14.8 15.8h2.4l.8 5h-4z" fill="url(#g)"/></svg>`,
 );
 
-// The page itself needs no JavaScript, so without GTM_ID it ships with the strictest policy. The
+// The page itself needs no JavaScript, so without GTM_ID and X_PIXEL_ID it ships with the strictest policy. The
 // only form posts to the vault API, which answers with a redirect back to this site. media-src
 // allows the launch film; it is fetched only when the visitor presses play. With GTM_ID the policy
-// also admits Google Tag Manager and Google Analytics, and nothing inline.
+// also admits Google Tag Manager and Google Analytics, and nothing inline. With X_PIXEL_ID it admits
+// X's pixel script and the hosts that script reports to.
 // Keep this policy in step with landing/vercel.json and the /welcome rule in web/vercel.json.
 const formAction = /^https?:\/\//.test(APP_URL) ? `'self' ${new URL(APP_URL).origin}` : "'self'";
-const gtmCsp = GTM_ID
-  ? ["script-src 'self' https://www.googletagmanager.com; connect-src https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com; ", " https://*.google-analytics.com https://*.googletagmanager.com"]
-  : ["", ""];
+const X_HOSTS = "https://analytics.twitter.com https://analytics.x.com https://t.co";
+const scriptSrc = [GTM_ID && "https://www.googletagmanager.com", X_PIXEL_ID && "https://static.ads-twitter.com"].filter(Boolean);
+const connectSrc = [GTM_ID && "https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com", X_PIXEL_ID && X_HOSTS].filter(Boolean);
+const imgSrc = [GTM_ID && "https://*.google-analytics.com https://*.googletagmanager.com", X_PIXEL_ID && X_HOSTS].filter(Boolean);
+const jsCsp = scriptSrc.length ? `script-src 'self' ${scriptSrc.join(" ")}; connect-src ${connectSrc.join(" ")}; ` : "";
 const csp =
-  `default-src 'none'; ${gtmCsp[0]}style-src 'self'; font-src 'self'; img-src 'self' data:${gtmCsp[1]}; media-src https://res.cloudinary.com; base-uri 'none'; form-action ${formAction}; frame-ancestors 'none'; upgrade-insecure-requests`;
+  `default-src 'none'; ${jsCsp}style-src 'self'; font-src 'self'; img-src ${["'self' data:", ...imgSrc].join(" ")}; media-src https://res.cloudinary.com; base-uri 'none'; form-action ${formAction}; frame-ancestors 'none'; upgrade-insecure-requests`;
 writeFileSync(
   join(out, "_headers"),
   `/*\n  Content-Security-Policy: ${csp}\n  Strict-Transport-Security: max-age=63072000; includeSubDomains; preload\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Permissions-Policy: camera=(), microphone=(), geolocation=()\n`,
