@@ -1,0 +1,79 @@
+        <p class="section-lede">Share one project with a colleague or contractor without showing them the rest of your vault. The person who created the vault is its Owner. Team tools are under <strong>Admin</strong> in the sidebar, for owners and administrators.</p>
+
+        <h2>How sharing is organized</h2>
+        <ul>
+          <li>A <strong>client</strong> is a folder for related work, such as a customer or a product.</li>
+          <li>A <strong>project</strong> lives inside a client. It is a shared vault with its own encryption key and its own list of people.</li>
+          <li>Your <strong>Personal Vault</strong> is never shared. Nobody you invite can open it, including administrators.</li>
+        </ul>
+
+        <h2>Invite someone</h2>
+        <ol class="docs-steps">
+          <li>
+            <h3>Create the invite</h3>
+            <p>Open <strong>Invites</strong>. Enter the person's <strong>Email</strong>, choose a <strong>Role</strong> (Member or Admin) and press <strong>Create invite</strong>.</p>
+          </li>
+          <li>
+            <h3>Send them the link</h3>
+            <p>Press <strong>Copy invite link</strong> and send it through a channel you trust. An invite works once and expires after 7 days. You can revoke it from <strong>Open invites</strong>.</p>
+          </li>
+          <li>
+            <h3>They sign up</h3>
+            <p>They open the link and create their account the usual way. They then see <strong>Waiting for approval</strong> with a fingerprint. They can already use their own Personal Vault.</p>
+          </li>
+          <li>
+            <h3>Verify and approve them</h3>
+            <p>Open <strong>Members</strong>, find them under <strong>Waiting for approval</strong> and press <strong>Verify &amp; approve</strong>. Call them, or ask in person, and have them read out the fingerprint on their screen. If it matches yours exactly, tick the box and press <strong>Approve</strong>.</p>
+          </li>
+        </ol>
+        <div class="docs-note">
+          <p><strong>Why the fingerprint check?</strong> It proves the account really belongs to the person you invited, so that project keys are only ever shared with them. Don't skip it, and don't do it over the same chat you sent the link in.</p>
+        </div>
+
+        <h2>Create a client and a project</h2>
+        <ol>
+          <li>Open <strong>Clients &amp; projects</strong>.</li>
+          <li>Under <strong>New client</strong>, type a name and press <strong>Add</strong>.</li>
+          <li>Press <strong>Project</strong> beside the client, type a <strong>Project name</strong> and press <strong>Create project</strong>.</li>
+        </ol>
+        <p>Client and project names are encrypted, like everything else. Use the pencil icon to rename and the trash icon to delete. Deleting a project moves its items to Trash first. A client can be deleted once it has no projects.</p>
+
+        <h2>Give someone access to a project</h2>
+        <ol>
+          <li>In <strong>Clients &amp; projects</strong>, press <strong>Access</strong> beside the project.</li>
+          <li>Under <strong>Add a verified member</strong>, choose the person and a role.</li>
+          <li>Turn on <strong>Copy only</strong> if they should be able to use secrets without seeing them.</li>
+          <li>Press <strong>Grant access</strong>.</li>
+        </ol>
+        <table class="docs-table">
+          <thead><tr><th>Project role</th><th>What they can do</th></tr></thead>
+          <tbody>
+            <tr><td>Manager</td><td>Everything a Member can do, and can manage the project itself.</td></tr>
+            <tr><td>Member</td><td>Add, edit and delete items in the project.</td></tr>
+            <tr><td>Read-only</td><td>View and copy. No adding, editing, moving or deleting.</td></tr>
+            <tr><td>Copy only (extra switch)</td><td>Secrets stay hidden on screen. They can only be copied.</td></tr>
+          </tbody>
+        </table>
+        <p>Read-only and copy-only reduce mistakes and casual exposure. They are not a hard limit: anyone who can copy a secret can paste it somewhere else. Share only what the person needs.</p>
+
+        <h2>Organization roles</h2>
+        <ul>
+          <li><strong>Owner:</strong> everything an administrator can do, plus making other people administrators or owners.</li>
+          <li><strong>Admin:</strong> invite and approve members, manage clients, projects and access, read the activity log, offboard members.</li>
+          <li><strong>Member:</strong> uses the projects they have been given access to, and their own Personal Vault.</li>
+        </ul>
+        <p>Change a role from the dropdown beside the person in <strong>Members</strong>. You can't change your own role. Keep at least two owners, so the organization is never locked out if one loses access.</p>
+
+        <h2>Remove access to one project</h2>
+        <p>In the project's <strong>Access</strong> window, press the remove icon beside the person. The project's key is rotated automatically, so they can't open anything added afterwards. Change any passwords they could see at the services themselves.</p>
+
+        <h2>Offboard someone</h2>
+        <ol>
+          <li>Open <strong>Members</strong> and press the offboard icon beside the person.</li>
+          <li>Confirm with <strong>Offboard</strong>.</li>
+        </ol>
+        <p>Their account is disabled immediately, every device is signed out, and they lose access to all projects. The key of every project they could open is rotated.</p>
+        <p>You then get an <strong>Offboarding report</strong>: the list of every credential they could see. They may have copied any of them, so change those passwords and keys at each service. That is the only way to truly revoke access.</p>
+
+        <h2>Activity log</h2>
+        <p>Open <strong>Audit log</strong> to see who viewed, revealed, copied or exported which item, when, and from which device. The log is tamper-evident: the line at the top reads <strong>Chain verified</strong> when it is intact. Press <strong>Load older</strong> for earlier entries.</p>

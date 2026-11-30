@@ -1,0 +1,78 @@
+        <p class="section-lede">Everything you store in the vault is an item. There are eight types, and each has the fields that kind of secret needs.</p>
+
+        <h2>Add an item</h2>
+        <ol class="docs-steps">
+          <li>
+            <h3>Press New</h3>
+            <p>The <strong>New</strong> button is at the top of the item list. Choose the item type.</p>
+          </li>
+          <li>
+            <h3>Fill in the fields</h3>
+            <p>Only <strong>Title</strong> is required. Choose the <strong>Vault</strong> the item belongs in: your Personal Vault, or a shared project.</p>
+          </li>
+          <li>
+            <h3>Save</h3>
+            <p>Press <strong>Save</strong>. The item is encrypted on your device before it is stored.</p>
+          </li>
+        </ol>
+
+        <h2>Item types</h2>
+        <table class="docs-table">
+          <thead><tr><th>Type</th><th>Fields</th></tr></thead>
+          <tbody>
+            <tr><td>Login</td><td>Username, Password, Websites, Two-factor secret (optional)</td></tr>
+            <tr><td>Authenticator (2FA)</td><td>Issuer, Account, Secret key, Algorithm, Digits, Period</td></tr>
+            <tr><td>Backup / recovery codes</td><td>Service, Codes (one per line)</td></tr>
+            <tr><td>API key / token</td><td>Service, Key / token, Secret, Environment (production, staging or development)</td></tr>
+            <tr><td>SSH key</td><td>Public key, Private key, Passphrase, Fingerprint</td></tr>
+            <tr><td>Server / database</td><td>Host, Port, Username, Password, Database, Connection string</td></tr>
+            <tr><td>Secure note</td><td>Notes only</td></tr>
+            <tr><td>File attachment</td><td>Files only</td></tr>
+          </tbody>
+        </table>
+        <p>You choose the type when you create the item. It can't be changed afterwards.</p>
+
+        <h2>Fields every item has</h2>
+        <ul>
+          <li><strong>Notes.</strong> Supports bold, italic, inline code, lists, headings and links.</li>
+          <li><strong>Tags.</strong> Separate several tags with commas. Each tag appears in the sidebar.</li>
+          <li><strong>Expiry reminder.</strong> A date. Items that expire within 30 days show up in the <a href="security-checkup.html">security check-up</a>.</li>
+          <li><strong>Custom fields.</strong> Press <strong>Add field</strong>, give it a name and a value, and choose Text, Hidden, URL or Date. Use Hidden for anything secret.</li>
+          <li><strong>Attachments.</strong> Press <strong>Attach file</strong>. Files are encrypted and can be up to 10 MB each.</li>
+        </ul>
+
+        <h2>Logins: websites and autofill</h2>
+        <p>Add each address where the login is used under <strong>Websites</strong>. For each one you can choose how strictly the <a href="browser-extension.html">browser extension</a> matches it:</p>
+        <ul>
+          <li><strong>Same domain</strong> (the default): fills on the site and its subdomains.</li>
+          <li><strong>Exact host</strong>: fills only on that exact host name.</li>
+          <li><strong>URL prefix</strong>: fills only on addresses that start with what you entered.</li>
+          <li><strong>Never autofill</strong>: the login is stored but never offered on a page.</li>
+        </ul>
+        <p>Press the generator button beside <strong>Password</strong> to create a strong one. See <a href="password-generator.html">Password generator</a>.</p>
+
+        <h2>View and copy</h2>
+        <p>Select an item in the list to open it.</p>
+        <ul>
+          <li>Secrets are hidden as dots. Press <strong>Reveal</strong> to see one and <strong>Hide</strong> to mask it again.</li>
+          <li>Every field has a <strong>Copy</strong> button. The clipboard is cleared automatically after 30 seconds. You can change the time in <a href="settings.html">Settings</a>.</li>
+          <li>Website rows have a link that opens the site in a new tab.</li>
+          <li><strong>Password history</strong> lists earlier passwords for the item, with the date each one was replaced.</li>
+          <li>The footer shows when the item was created and last updated, and by whom.</li>
+        </ul>
+
+        <h2>Edit, move and delete</h2>
+        <ul>
+          <li><strong>Edit:</strong> change any field, then <strong>Save</strong>.</li>
+          <li><strong>Add to favorites:</strong> the item appears under <strong>Favorites</strong> in the sidebar.</li>
+          <li><strong>Move to another vault:</strong> the item is re-encrypted with the destination vault's key. People who only have access to the old vault lose access to it.</li>
+          <li><strong>Move to Trash:</strong> the item moves to Trash straight away. Open <strong>Trash</strong> to <strong>Restore</strong> it or <strong>Delete forever</strong>. Items in Trash are permanently deleted after 30 days.</li>
+        </ul>
+
+        <h2>If some buttons are missing</h2>
+        <p>In a shared project your access may be limited. The item shows a badge:</p>
+        <ul>
+          <li><strong>Read only:</strong> you can view and copy, but not edit, move or delete.</li>
+          <li><strong>Copy only:</strong> you can copy secrets to use them, but not reveal them on screen.</li>
+        </ul>
+        <p>Ask the project's owner or an administrator if you need more access. See <a href="team.html">Work with a team</a>.</p>

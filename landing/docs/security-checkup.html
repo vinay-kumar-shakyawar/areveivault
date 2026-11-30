@@ -1,0 +1,34 @@
+        <p class="section-lede">The Security page reviews your passwords and lists the ones worth changing. It runs on your device. Nothing about your passwords is sent to us.</p>
+
+        <h2>Open the check-up</h2>
+        <p>Choose <strong>Security</strong> under Tools in the sidebar. The top of the page shows either <strong>Looking good</strong> or the number of issues to review.</p>
+
+        <h2>What it checks</h2>
+        <table class="docs-table">
+          <thead><tr><th>Section</th><th>What it means</th><th>What to do</th></tr></thead>
+          <tbody>
+            <tr><td>Weak passwords</td><td>Short or easy to guess.</td><td>Replace it with a generated password.</td></tr>
+            <tr><td>Reused passwords</td><td>The same password on more than one item.</td><td>Give each account its own password.</td></tr>
+            <tr><td>Expiring or expired</td><td>The item's expiry reminder is within 30 days, or has passed.</td><td>Renew the key or certificate, then update the date.</td></tr>
+            <tr><td>Missing two-factor</td><td>The site supports 2FA but the login has no one-time code.</td><td>Turn on 2FA at the site and <a href="two-factor-codes.html">add the code</a>.</td></tr>
+            <tr><td>Old passwords</td><td>Not changed in over a year.</td><td>Change it if the account matters.</td></tr>
+          </tbody>
+        </table>
+        <p>Click any row to open the item.</p>
+
+        <h2>Fix a password</h2>
+        <ol>
+          <li>Open the item from the check-up and follow its website link.</li>
+          <li>On the site, go to its change-password page.</li>
+          <li>Generate a new password (in the item, or with the extension's <strong>Suggest strong password</strong>) and save it on the site.</li>
+          <li>Save the new password in the item. With the browser extension this happens for you: it offers <strong>Update password?</strong> after you submit the form.</li>
+        </ol>
+
+        <h2>Breach check (optional)</h2>
+        <p>The breach check tells you whether any of your passwords have appeared in known data breaches, using the Have I Been Pwned service. It is off by default.</p>
+        <ol>
+          <li>On the Security page, turn on <strong>Enable breach check</strong>.</li>
+          <li>Press <strong>Check passwords now</strong>.</li>
+          <li>Anything found is listed under <strong>Breached passwords</strong> with how many times it has been seen. Change those first.</li>
+        </ol>
+        <p>Your passwords are not sent anywhere. Only the first 5 characters of a scrambled fingerprint (a SHA-1 hash) of each password leave your device, which is not enough to identify the password. The check runs when you press the button, not automatically.</p>

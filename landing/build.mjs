@@ -17,11 +17,13 @@
 // pixel only after the visitor accepts, see consent.js), X_SIGNUP_EVENT (the pixel's sign-up event
 // id, e.g. tw-p3nyd-p3nyf; needs X_PIXEL_ID and builds signup-conversion.html, the page the app
 // frames after a sign-up). With GTM_ID and X_PIXEL_ID both unset the pages ship no JavaScript.
+// SUPPORT_EMAIL (shown at the foot of every Help Center page under docs/; left out while unset).
 
 import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildDocs } from "./docs/build-docs.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -89,13 +91,27 @@ for (const page of ["index.html", "install-extension.html", "thanks.html", "requ
     .replaceAll("{{APP_URL}}", APP_URL)
     .replaceAll("{{SITE_URL}}", SITE_URL)
     .replaceAll("{{EXTENSION_URL}}", EXTENSION_URL)
-    .replace(/href="(favicon\.svg|tokens\.css|styles\.css|install-extension\.html|fonts\/[^"]+)"/g, (_, f) => `href="${ASSET_BASE}${f}"`)
+    .replace(/href="(favicon\.svg|tokens\.css|styles\.css|install-extension\.html|docs\/index\.html|fonts\/[^"]+)"/g, (_, f) => `href="${ASSET_BASE}${f}"`)
     .replace(/poster="(launch-film-poster\.jpg)"/g, (_, f) => `poster="${ASSET_BASE}${f}"`)
     .replace("</head>", () => `${gtmTags}${consentTags}</head>`)
     .replace("</body>", () => `${consentBanner}</body>`);
   if (html.includes("{{")) throw new Error(`unreplaced placeholder in ${page}`);
   writeFileSync(join(out, page), html);
 }
+// The Help Center (landing/docs): static pages one folder down, so every shared file is reached
+// through docsBase.
+const docsBase = ASSET_BASE || "../";
+const SUPPORT_EMAIL = (process.env.SUPPORT_EMAIL || "").trim();
+if (SUPPORT_EMAIL && !/^[^\s@"<>]+@[^\s@"<>]+$/.test(SUPPORT_EMAIL)) throw new Error("SUPPORT_EMAIL must be an email address");
+buildDocs({
+  out,
+  base: docsBase,
+  appUrl: APP_URL,
+  appHost: new URL(/^https?:\/\//.test(APP_URL) ? APP_URL : SITE_URL).host,
+  headTags: (gtmTags + consentTags).replaceAll(`src="${ASSET_BASE}`, `src="${docsBase}`),
+  bodyTags: consentBanner,
+  supportEmail: SUPPORT_EMAIL,
+});
 copyFileSync(join(here, "styles.css"), join(out, "styles.css"));
 copyFileSync(join(here, "launch-film-poster.jpg"), join(out, "launch-film-poster.jpg"));
 copyFileSync(join(here, "og-image.png"), join(out, "og-image.png"));

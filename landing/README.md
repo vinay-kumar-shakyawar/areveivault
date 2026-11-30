@@ -15,6 +15,15 @@ node landing/build.mjs --serve    # preview on http://127.0.0.1:4173
 APP_URL=https://vault.arevei.com EDGE_EXTENSION_URL=https://microsoftedge.microsoft.com/addons/detail/… node landing/build.mjs
 ```
 
+## Help Center
+
+The public user documentation lives in `landing/docs/` and is built to `dist/docs/` (on the hosted site: `vault.arevei.com/welcome/docs/`, with `/help` and `/docs` redirecting there). It is static HTML with no JavaScript.
+
+- Each page is an HTML fragment, `docs/<slug>.html`, holding the article body. `docs/build-docs.mjs` adds the head, top bar, topic list and previous/next links, and builds the index page.
+- To add a page, write the fragment and add it to `PAGES` in `docs/build-docs.mjs`, in reading order.
+- The pages quote button and field labels from the app. When a screen changes, update the page that describes it.
+- Set `SUPPORT_EMAIL` at build time to show a contact line at the foot of every page.
+
 ## Self-hosting request form
 
 The "Talk to us" section is a plain HTML form (no JavaScript) that posts to `APP_URL/api/v1/contact/self-host`. The API stores the request in the `selfhost_requests` table and redirects the visitor to `thanks.html`, or to `request-failed.html` if the input was invalid or rate-limited. The API finds those pages through its `LANDING_URL` setting, which defaults to `PUBLIC_ORIGIN/welcome` (the single-domain setup). Set it on the API if the landing page lives anywhere else.

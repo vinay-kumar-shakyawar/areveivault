@@ -1,0 +1,39 @@
+        <p class="section-lede">Signing in proves who you are. Unlocking decrypts your vault on a device where you are already signed in.</p>
+
+        <h2>Sign in</h2>
+        <ol class="docs-steps">
+          <li>
+            <h3>Open the vault</h3>
+            <p>Go to <a href="{{APP_URL}}/signin">{{APP_HOST}}</a> and choose <strong>Sign in</strong>.</p>
+          </li>
+          <li>
+            <h3>Enter your details</h3>
+            <p>Fill in <strong>Email</strong>, <strong>Master password</strong> and <strong>Secret Key</strong>, then press <strong>Sign in</strong>.</p>
+            <p>If this device remembers your Secret Key, it is filled in for you when you leave the Email field, and the hint reads “Remembered on this device.” Otherwise copy it from your Emergency Kit. It looks like <code>AV1-XXXXXX-XXXXXX-…</code>.</p>
+          </li>
+          <li>
+            <h3>Enter your two-step code</h3>
+            <p>Open your authenticator app, type the 6-digit code under <strong>Authentication code</strong> and press <strong>Verify</strong>.</p>
+          </li>
+        </ol>
+
+        <h2>Sign in on a new device</h2>
+        <p>You need all four things: your email, master password, Secret Key and a code from your authenticator app. The Secret Key is in your Emergency Kit. If you don't have the kit to hand, you can view the key on a device where you are still signed in: open <strong>Settings</strong>, then <strong>Show Secret Key</strong>.</p>
+
+        <h2>Unlock</h2>
+        <p>When the vault is locked you see <strong>Arevei Vault is locked</strong>. Type your master password and press <strong>Unlock</strong>. You are not asked for a two-step code to unlock. If the device does not remember your Secret Key, you are asked for it as well.</p>
+
+        <h2>Lock</h2>
+        <ul>
+          <li><strong>Lock it yourself:</strong> press <strong>Lock now</strong> at the bottom of the sidebar.</li>
+          <li><strong>Auto-lock:</strong> the vault locks after 5 minutes without activity, and when the browser closes. You can change the time under <a href="settings.html">Settings</a> (1 to 60 minutes).</li>
+        </ul>
+        <p>Locking removes the keys from memory. Nothing is readable again until you enter your master password.</p>
+
+        <h2>Sign out</h2>
+        <p>Open <strong>Settings</strong> and press <strong>Sign out</strong> at the bottom, or use the <strong>Sign out</strong> link on the locked screen. Sign out on any computer you share with other people.</p>
+        <p>To sign out a device you no longer have, see <a href="settings.html#devices">Devices</a>.</p>
+
+        <div class="docs-note">
+          <p><strong>We will never ask for your master password or Secret Key.</strong> Only type them into {{APP_HOST}} or the Arevei Vault browser extension.</p>
+        </div>

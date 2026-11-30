@@ -1,0 +1,61 @@
+        <p class="section-lede">Move your passwords in from another password manager, and take a copy of your vault out whenever you like. Both are under <strong>Import &amp; export</strong> in the sidebar.</p>
+
+        <h2>Import passwords</h2>
+        <p>Files are read and encrypted on your device. Nothing is uploaded in plain text.</p>
+
+        <h3>1. Export from where your passwords are now</h3>
+        <table class="docs-table">
+          <thead><tr><th>From</th><th>How to export</th></tr></thead>
+          <tbody>
+            <tr><td>Chrome / Google Password Manager</td><td>Open <code>chrome://password-manager/settings</code>, then <strong>Export passwords</strong>. Saves a CSV file.</td></tr>
+            <tr><td>Microsoft Edge</td><td>Open <code>edge://wallet/passwords</code>, open the <strong>…</strong> menu next to “Add password”, then <strong>Export passwords</strong>.</td></tr>
+            <tr><td>Bitwarden</td><td><strong>Tools → Export vault</strong>, as <code>.csv</code> or unencrypted <code>.json</code>.</td></tr>
+            <tr><td>1Password</td><td><strong>File → Export → CSV</strong>.</td></tr>
+            <tr><td>LastPass</td><td><strong>Advanced options → Export</strong>.</td></tr>
+            <tr><td>Anything else</td><td>Any CSV with a header row and columns named name, url, username, password and notes.</td></tr>
+          </tbody>
+        </table>
+
+        <h3>2. Import the file</h3>
+        <ol class="docs-steps">
+          <li>
+            <h3>Choose the source and the file</h3>
+            <p>In <strong>Import &amp; export</strong>, pick where the file came from under <strong>Source</strong>, press <strong>Choose file</strong> and select it, then press <strong>Preview</strong>.</p>
+          </li>
+          <li>
+            <h3>Check the preview</h3>
+            <p>You see how many items are ready and a table of the first rows. Rows that could not be read are listed under <strong>Skipped rows</strong>.</p>
+          </li>
+          <li>
+            <h3>Choose where they go</h3>
+            <p>Pick a <strong>Destination vault</strong>. It defaults to your Personal Vault. Leave <strong>Turn folders into tags</strong> on to keep the folders from your old password manager as tags.</p>
+          </li>
+          <li>
+            <h3>Import</h3>
+            <p>Press <strong>Import N items</strong> and wait for the progress bar to finish.</p>
+          </li>
+        </ol>
+
+        <div class="docs-note docs-warn">
+          <p><strong>Delete the exported file afterwards.</strong> It contains your passwords in plain text. Delete it, empty the Recycle Bin or Trash, and check it was not synced to OneDrive, iCloud or Google Drive.</p>
+        </div>
+
+        <p>Using Chrome or Edge? The <a href="browser-extension.html">browser extension</a> walks you through the same import when you install it, and can also stop the browser offering to save passwords.</p>
+
+        <h2>Export your vault</h2>
+        <p>An export includes every item you can access. Exports are recorded in the activity log.</p>
+
+        <h3>Encrypted export (recommended)</h3>
+        <ol>
+          <li>Under <strong>Export</strong>, type an <strong>Export password</strong> and confirm it. It must be strong; the meter shows when it is.</li>
+          <li>Press <strong>Download encrypted export</strong>. You get a file named <code>arevei-vault-export-YYYY-MM-DD.json</code>.</li>
+        </ol>
+        <p>Keep the export password. Without it the file can't be opened. To restore the file later, import it with the source <strong>Arevei Vault encrypted export</strong> and enter that password.</p>
+
+        <h3>Plain CSV export</h3>
+        <p>Use this only when moving to another password manager.</p>
+        <ol>
+          <li>Press <strong>Export plaintext CSV…</strong>.</li>
+          <li>Enter your master password, tick <strong>I understand this file is not encrypted</strong>, and press <strong>Export plaintext</strong>.</li>
+        </ol>
+        <p>Anyone who gets this file can read every password in it. Delete it as soon as you have finished.</p>

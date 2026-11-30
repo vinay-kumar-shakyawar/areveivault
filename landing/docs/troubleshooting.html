@@ -1,0 +1,109 @@
+        <p class="section-lede">Quick fixes for the problems people run into most, followed by common questions.</p>
+
+        <h2>Signing in</h2>
+        <div class="faq">
+          <details>
+            <summary>Sign-in fails even though my password is right</summary>
+            <p>Check all three fields. The email must be the one you signed up with. The Secret Key must be complete, starting with <code>AV1-</code>; copy it from your Emergency Kit rather than typing it. Then check Caps Lock and the keyboard language for the master password. After several failed attempts you have to wait a little before trying again.</p>
+          </details>
+          <details>
+            <summary>My 6-digit code is rejected</summary>
+            <p>Codes change every 30 seconds, so type a fresh one. Make sure you are reading the entry for Arevei Vault. If codes are always wrong, your phone's clock is off: set its date and time to automatic.</p>
+          </details>
+          <details>
+            <summary>I'm asked for my Secret Key every time</summary>
+            <p>Turn on <strong>Remember Secret Key on this device</strong> in <a href="settings.html">Settings</a>. It is also forgotten if your browser clears site data when it closes, or if you use a private window.</p>
+          </details>
+          <details>
+            <summary>The vault keeps locking</summary>
+            <p>It locks after 5 minutes without activity and whenever the browser closes. Choose a longer time under <strong>Auto-lock after inactivity</strong> in Settings, up to 60 minutes.</p>
+          </details>
+          <details>
+            <summary>I see “Waiting for approval”</summary>
+            <p>You joined a team and an administrator has not approved you yet. Read them the fingerprint on your screen, by phone or in person. You can use your Personal Vault in the meantime with <strong>Open my Personal Vault</strong>. Press <strong>Check again</strong> once they have approved you.</p>
+          </details>
+        </div>
+
+        <h2>Browser extension</h2>
+        <div class="faq">
+          <details>
+            <summary>The shield icon doesn't appear in a field</summary>
+            <p>Reload the page. Check the extension is enabled on the browser's extensions page and that you are signed in to it. Some sites use unusual forms; open the toolbar popup and copy the username and password from there.</p>
+          </details>
+          <details>
+            <summary>My login isn't offered on a site</summary>
+            <p>The extension only offers logins saved for that site. Open the item in the web vault and check the address under <strong>Websites</strong>, and that its match rule is not <strong>Never autofill</strong>. If you see a phishing warning, check the address bar before doing anything else. See <a href="browser-extension.html">Browser extension</a>.</p>
+          </details>
+          <details>
+            <summary>The keyboard shortcut does nothing</summary>
+            <p>Click into the username or password field first. If it still does nothing, another extension may be using the same keys: open <code>chrome://extensions/shortcuts</code> (or <code>edge://extensions/shortcuts</code>) and set a shortcut for <strong>Fill login for this site</strong>.</p>
+          </details>
+          <details>
+            <summary>I'm not asked to save a new login</summary>
+            <p>You are not asked if the login is already saved, or if you chose <strong>Never for this site</strong> there before. You can always add the login yourself in the web vault with <strong>New</strong>.</p>
+          </details>
+          <details>
+            <summary>The browser warns about developer mode</summary>
+            <p>That is expected when the extension was installed from the zip file instead of a store. Keep the extension enabled.</p>
+          </details>
+        </div>
+
+        <h2>Importing</h2>
+        <div class="faq">
+          <details>
+            <summary>Some rows were skipped</summary>
+            <p>Open <strong>Skipped rows</strong> in the preview to see which. They are usually rows with no password, or a file exported in a different format from the <strong>Source</strong> you chose. Pick the matching source, or use <strong>Generic CSV</strong> with columns named name, url, username, password and notes.</p>
+          </details>
+          <details>
+            <summary>Everything imported twice</summary>
+            <p>Importing the same file a second time adds the items again. Move the extra copies to Trash; they are removed for good after 30 days.</p>
+          </details>
+        </div>
+
+        <h2>Copying</h2>
+        <div class="faq">
+          <details>
+            <summary>What I copied has disappeared from the clipboard</summary>
+            <p>That is deliberate. The clipboard is cleared 30 seconds after you copy from the vault. You can change the time in <a href="settings.html">Settings</a>.</p>
+          </details>
+          <details>
+            <summary>“Clipboard access was blocked by the browser”</summary>
+            <p>Allow clipboard access for the vault in your browser's site settings, then try again.</p>
+          </details>
+        </div>
+
+        <h2>Common questions</h2>
+        <div class="faq">
+          <details>
+            <summary>Can you see my data?</summary>
+            <p>No. Item names, URLs, usernames and passwords are all encrypted before they leave your device. We store data we can't read.</p>
+          </details>
+          <details>
+            <summary>What happens if I forget my master password?</summary>
+            <p>We can't reset it, because we never have it. See <a href="account-recovery.html">Lost access and recovery</a>.</p>
+          </details>
+          <details>
+            <summary>Can I change my master password?</summary>
+            <p>Not yet. The option is shown in Settings but is not available.</p>
+          </details>
+          <details>
+            <summary>Do I still need an authenticator app on my phone?</summary>
+            <p>For other services, no: Arevei Vault generates the same codes. You do need one for signing in to Arevei Vault itself.</p>
+          </details>
+          <details>
+            <summary>Is there a mobile app?</summary>
+            <p>The web app works in your phone's browser today. A native iPhone app with Face ID and AutoFill is on the roadmap.</p>
+          </details>
+          <details>
+            <summary>Which browsers does the extension support?</summary>
+            <p>Microsoft Edge, Chrome and Brave.</p>
+          </details>
+          <details>
+            <summary>Can I get my data out?</summary>
+            <p>Yes. Export an encrypted backup any time, or a plain CSV after re-entering your master password. See <a href="import-export.html">Import and export</a>.</p>
+          </details>
+          <details>
+            <summary>Can I move from hosted to self-hosted later?</summary>
+            <p>Yes. Export an encrypted backup and we'll import it into your own instance.</p>
+          </details>
+        </div>

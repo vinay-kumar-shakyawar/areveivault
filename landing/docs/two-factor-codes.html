@@ -1,0 +1,45 @@
+        <p class="section-lede">Arevei Vault can generate the same 6-digit codes as an authenticator app, and keep the recovery codes each service gives you. Both are encrypted like everything else.</p>
+
+        <h2>Add a two-factor code to a login</h2>
+        <ol class="docs-steps">
+          <li>
+            <h3>Start 2FA setup on the service</h3>
+            <p>In the service's security settings (GitHub, AWS, Stripe and so on), choose to set up an authenticator app. It shows a QR code and usually a text key as well.</p>
+          </li>
+          <li>
+            <h3>Put the secret in the login</h3>
+            <p>Open the login in your vault and press <strong>Edit</strong>. Then do one of these:</p>
+            <ul>
+              <li>Press <strong>Scan QR image</strong> and choose a screenshot of the QR code (PNG or JPEG).</li>
+              <li>Take a screenshot, click the QR box and paste it with <kbd>Ctrl</kbd> + <kbd>V</kbd> (<kbd>⌘</kbd> + <kbd>V</kbd> on Mac).</li>
+              <li>Paste the text key into <strong>Two-factor secret (optional)</strong>.</li>
+            </ul>
+            <p>The image is decoded on your device.</p>
+          </li>
+          <li>
+            <h3>Save and confirm on the service</h3>
+            <p>Press <strong>Save</strong>. The login now shows a <strong>One-time code</strong> with a countdown. Type that code into the service to finish its setup.</p>
+          </li>
+        </ol>
+
+        <h2>Authenticator items</h2>
+        <p>If you want a code on its own, without a login, create an <strong>Authenticator (2FA)</strong> item. Scanning the QR image fills in the issuer, account and secret for you. Leave Algorithm, Digits and Period at their defaults (SHA1, 6, 30) unless the service says otherwise.</p>
+
+        <h2>Use a code</h2>
+        <ul>
+          <li>Open <strong>Authenticators</strong> in the sidebar to see every item with a code.</li>
+          <li>Open an item and press <strong>Copy one-time code</strong>. The ring shows how many seconds the code is still valid.</li>
+          <li>In the <a href="browser-extension.html">browser extension</a>, codes appear next to the login and are filled into the page when the form asks for one.</li>
+        </ul>
+
+        <h2>Recovery codes</h2>
+        <p>Most services give you a set of one-off recovery codes when you turn on 2FA. Keep them in the vault:</p>
+        <ol>
+          <li>Press <strong>New</strong> and choose <strong>Backup / recovery codes</strong>.</li>
+          <li>Enter the <strong>Service</strong> and paste the codes, one per line.</li>
+          <li>When you use a code, open the item and press <strong>Mark used</strong>. The item shows how many codes are left.</li>
+        </ol>
+
+        <div class="docs-note docs-warn">
+          <p><strong>Don't keep the code for Arevei Vault itself only inside Arevei Vault.</strong> You need that code to sign in, so it has to live in an authenticator app on your phone. For other services, keeping a second copy on your phone while you switch over is a sensible precaution.</p>
+        </div>

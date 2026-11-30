@@ -1,0 +1,76 @@
+        <p class="section-lede">The extension fills your logins on the right sites, offers to save new ones, and keeps your one-time codes a click away. It works in Microsoft Edge, Chrome and Brave.</p>
+
+        <h2>Install it</h2>
+        <p>You need an Arevei Vault account first. Then follow the <a href="{{INSTALL}}">install guide</a>: five steps, about two minutes. After installing, pin the extension from the browser's puzzle-piece menu so its icon stays in the toolbar.</p>
+
+        <h2>Sign in</h2>
+        <ol class="docs-steps">
+          <li>
+            <h3>Click the Arevei Vault icon</h3>
+            <p>Enter your <strong>Email</strong>, <strong>Master password</strong> and <strong>Secret Key</strong> (from your Emergency Kit), then press <strong>Continue</strong>.</p>
+          </li>
+          <li>
+            <h3>Enter your two-factor code</h3>
+            <p>Type the 6-digit code from your authenticator app and press <strong>Verify</strong>.</p>
+          </li>
+        </ol>
+        <p>The Secret Key is asked once per browser. After that, unlocking needs only your master password. You can't create an account in the extension; do that in the web vault first.</p>
+
+        <h2>Set-up page: bring your browser's passwords over</h2>
+        <p>The first time you install the extension it opens a set-up page with four steps:</p>
+        <ol>
+          <li><strong>Export</strong> your saved passwords from Chrome or Edge to a CSV file.</li>
+          <li><strong>Import</strong> the CSV. It is read and encrypted on your device and goes into your Personal Vault.</li>
+          <li><strong>Delete</strong> the CSV file, because it holds your passwords in plain text.</li>
+          <li>Optionally, press <strong>Turn off password saving</strong> so only Arevei Vault offers to save logins. The browser asks for one extra permission. Your existing browser passwords are not deleted, and you can restore the browser's default from the same page.</li>
+        </ol>
+
+        <h2>Fill a login</h2>
+        <p>Nothing is filled until you ask. There are three ways:</p>
+        <ul>
+          <li><strong>The shield icon.</strong> Click the small shield at the right edge of a username, password or code field, then pick the login.</li>
+          <li><strong>The keyboard.</strong> Click into a login field and press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>L</kbd> (<kbd>⌘</kbd> + <kbd>Shift</kbd> + <kbd>L</kbd> on Mac). If there is exactly one match, it fills straight away.</li>
+          <li><strong>The right-click menu.</strong> Right-click a field and choose <strong>Fill login</strong>.</li>
+        </ul>
+        <p>The extension fills the username and password, and the one-time code if the form asks for one. If the vault is locked, press <strong>Unlock to fill</strong> and enter your master password in the Arevei Vault window. You never type it into the web page.</p>
+
+        <h2>Save and update logins</h2>
+        <ul>
+          <li><strong>Save login?</strong> appears at the top-right of the page after you sign in somewhere new. Check the <strong>Title</strong>, choose where to <strong>Save to</strong>, and press <strong>Save</strong>. Choose <strong>Not now</strong> to skip once, or <strong>Never for this site</strong> to stop being asked there.</li>
+          <li><strong>Update password?</strong> appears when you sign in with a different password from the one saved, or after you change a password. Press <strong>Update</strong>.</li>
+          <li><strong>New passwords:</strong> on a sign-up or change-password form, click the shield icon and choose <strong>Suggest strong password</strong>. It fills the new-password and confirm fields.</li>
+        </ul>
+
+        <h2>The toolbar popup</h2>
+        <ul>
+          <li><strong>On this site</strong> lists the logins that match the page you are on. <strong>All items</strong> lists the rest.</li>
+          <li>Type in <strong>Search vault</strong> to find anything.</li>
+          <li>Each row has <strong>Copy username</strong>, <strong>Copy password</strong> and, where there is one, <strong>Copy one-time code</strong>. The clipboard is cleared after 30 seconds.</li>
+          <li>The buttons at the top open the web vault, lock the extension and sign out.</li>
+        </ul>
+        <p>To add or edit an item in full, open the web vault.</p>
+
+        <h2>Why a login isn't offered</h2>
+        <p>The extension only offers a login on the site it was saved for. This is what protects you from phishing pages.</p>
+        <table class="docs-table">
+          <thead><tr><th>Message</th><th>What it means</th></tr></thead>
+          <tbody>
+            <tr><td>No saved logins for this site</td><td>Nothing in your vault matches this address. Check the website saved in the item.</td></tr>
+            <tr><td>Possible phishing site … Autofill is disabled here</td><td>The address looks like one of your saved sites but is not the same. Check the address bar carefully before typing anything.</td></tr>
+            <tr><td>This login form is embedded from another site. Autofill is blocked.</td><td>The form sits in a frame that belongs to a different site.</td></tr>
+            <tr><td>This page is not secure (HTTP)</td><td>The page is not encrypted. Click the login a second time if you still want to fill.</td></tr>
+          </tbody>
+        </table>
+        <p>You can loosen or tighten matching for one login under <strong>Websites</strong> when you <a href="items.html">edit the item</a>.</p>
+
+        <h2>Auto-lock</h2>
+        <p>The <strong>Auto-lock</strong> menu at the bottom of the popup offers <strong>Never</strong>, <strong>After 5 minutes</strong>, <strong>After 15 minutes</strong> and <strong>After 1 hour</strong>.</p>
+        <div class="docs-note docs-warn">
+          <p><strong>The default is Never.</strong> The extension then stays unlocked on this browser, even after a restart, until you lock it or sign out. On a shared or work computer, choose a time. With a time set, it also locks when the screen locks or the browser closes.</p>
+        </div>
+
+        <h2>Updating the extension</h2>
+        <p>If you installed from the Edge Add-ons store, it updates itself. If you installed from the zip file, download the new zip, replace the files in the same folder, and press <strong>Reload</strong> on the browser's extensions page.</p>
+
+        <h2>Permissions</h2>
+        <p>The extension asks for access to all sites so it can recognise login forms and show its icon in them. A web page only ever receives the one login you pick. It does not read your browsing history or cookies.</p>

@@ -1,0 +1,55 @@
+        <p class="section-lede">Your vault is encrypted with secrets only you hold. That is what keeps it private, and it also limits what anyone, including us, can recover for you. Here is what to do in each case.</p>
+
+        <table class="docs-table">
+          <thead><tr><th>You lost</th><th>Can you get back in?</th></tr></thead>
+          <tbody>
+            <tr><td>Your Secret Key</td><td>Yes, if you have your Emergency Kit or a device that is still signed in.</td></tr>
+            <tr><td>Your laptop or phone</td><td>Yes. Sign in on another device and sign the lost one out.</td></tr>
+            <tr><td>Your master password</td><td>No, not for your Personal Vault. Shared projects can be given back to you by an administrator.</td></tr>
+            <tr><td>Your authenticator app</td><td>Only if you kept the setup key or a backup of the app.</td></tr>
+          </tbody>
+        </table>
+
+        <h2>I lost my Secret Key</h2>
+        <ul>
+          <li><strong>Check your Emergency Kit.</strong> The key is printed on it, and it is inside the QR code.</li>
+          <li><strong>Use a device that is still signed in.</strong> Open <a href="settings.html#secret-key">Settings</a>, press <strong>Show Secret Key</strong> and enter your master password. Download a new Emergency Kit while you are there.</li>
+        </ul>
+        <p>If you have no Emergency Kit and no signed-in device, the key can't be recovered. It was generated on your device and never sent to us.</p>
+
+        <h2>I lost my laptop or phone</h2>
+        <ol>
+          <li>On another device, <a href="sign-in.html">sign in</a> with your email, master password, Secret Key and two-step code.</li>
+          <li>Open <strong>Settings</strong>, find the lost device under <strong>Devices</strong> and press <strong>Sign out</strong>.</li>
+          <li>If the device was unlocked or had no screen lock when you lost it, change the passwords for your most important accounts.</li>
+        </ol>
+        <p>A locked vault on the lost device stays encrypted. Without your master password it can't be opened.</p>
+
+        <h2>I forgot my master password</h2>
+        <p>We can't reset it, because we never have it. There is no “forgot password” link, by design.</p>
+        <ul>
+          <li>Try the variations you might have used. After several wrong attempts in a row you have to wait before trying again.</li>
+          <li>Check your Emergency Kit: it has a line where you may have written the master password by hand.</li>
+          <li>If the vault is still unlocked on a device, <a href="import-export.html">export it</a> now. The encrypted export asks you for a new export password. A plain CSV export needs your master password, so it won't work here.</li>
+        </ul>
+        <p>If none of that works, your Personal Vault can't be recovered. You can create a new account. If you belong to a team, an administrator can invite the new account and give it access to the shared projects again.</p>
+
+        <h2>I lost my authenticator app</h2>
+        <p>You need a 6-digit code every time you sign in, so losing the app locks you out of new sign-ins.</p>
+        <ul>
+          <li>If your authenticator app has cloud backup (Authy, Google Authenticator and Microsoft Authenticator all offer it), restore it on your new phone.</li>
+          <li>If you saved the setup key from sign-up, add it to a new authenticator app.</li>
+          <li>A device that is already signed in keeps working: unlocking does not ask for a code. Use it to export your vault.</li>
+        </ul>
+        <div class="docs-note docs-warn">
+          <p><strong>Do this today:</strong> turn on backup in your authenticator app, or add the Arevei Vault code to a second device. There is currently no way to reset two-step verification from inside the app.</p>
+        </div>
+
+        <h2>Prepare before anything goes wrong</h2>
+        <ul>
+          <li>Print your Emergency Kit and keep it somewhere safe and offline, such as with your passport.</li>
+          <li>Write your master password on the printed kit if you are worried about forgetting it, and store the kit accordingly.</li>
+          <li>Turn on backup in your authenticator app.</li>
+          <li>Download an <a href="import-export.html">encrypted export</a> now and then, and keep its password with the kit.</li>
+          <li>In a team, keep at least two owners.</li>
+        </ul>
