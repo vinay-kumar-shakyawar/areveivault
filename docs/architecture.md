@@ -306,12 +306,31 @@ A read-only or copy-only member holds the vault key, as they must in order to re
 |---|---|---|
 | **Forgot master password, has Emergency Kit** | Nothing. The Secret Key alone doesn't recover the master password. | That's the point of the design. Without the master password, use admin-assisted recovery. |
 | **Lost Secret Key, knows master password, has a signed-in device** | Everything | Any unlocked device can show the Secret Key and QR (requires master password re-entry). |
-| **Admin-assisted recovery (team accounts)** | **Shared project access only** | The user resets their credentials, which generates a new keyset. An admin approves the request and re-grants the user's project vault keys to their new public key, after a new membership certificate is issued. The user is notified by email at request, approval, and completion. Everything is audit-logged. |
+| **Lost authenticator, has a backup code** | Sign-in | Ten single-use backup codes are created at signup and printed on the Emergency Kit. One stands in for the 6-digit code. The server stores only keyed hashes. |
+| **Lost authenticator, has a signed-in device** | Sign-in | Settings moves the account to a new authenticator after the master password is proven to the server again (the OPAQUE login exchange is repeated; a session alone is not enough). New backup codes are issued. |
+| **Lost authenticator, nothing else** | Sign-in | A reset is requested after the password step of sign-in, so only someone who knows the master password and Secret Key can ask. It must be confirmed from the account's inbox within 24 hours and takes effect 7 days later. Until then it can be cancelled from the email, from any signed-in device (which shows a warning), or simply by signing in with the authenticator. |
+| **Forgot master password, has a recovery code** | Everything | See below. |
+| **Admin-assisted recovery (team accounts)** | **Shared project access only** | The user resets their credentials, which generates a new keyset. An admin approves the request and re-grants the user's project vault keys to their new public key, after a new membership certificate is issued. The user is notified by email at request, approval, and completion. Everything is audit-logged. *Not built yet.* |
 
-**Deviation from the brief, for your approval.** The brief asks for an "escrowed recovery key" but also says admins must never be able to see Personal Vaults. Those two conflict. If the recovery key could unwrap the ASK, an admin could read the Personal Vault. I'm proposing:
-- No escrow by default. Admin-assisted recovery works through re-granting, which needs no escrow, because the Admins group already holds every project vault key.
-- **Personal Vault contents are lost without the master password.** The user is told this clearly at signup.
-- Optionally, a per-user opt-in "Allow my organization to recover my personal vault" that escrows the Personal Vault Key to the Admins group, with a clear consent screen. **Off by default.**
+Two-step verification only guards the server's door: the vault itself stays locked by the master password and Secret Key. That is why it can be reset at all, and why the reset is slow and noisy when the usual proof is missing.
+
+### 9.1 Recovery code
+
+Opt-in, created in Settings, and the only way to replace a forgotten master password. It is a 128-bit random key shown once as `AVR1-…` and printed on its own page. Two independent values are derived from it with HKDF-SHA256:
+
+```text
+auth = HKDF(code, "arevei-vault/v1/recovery-auth")   -> sent to the server, which stores SHA-256(auth)
+wrap = HKDF(code, "arevei-vault/v1/recovery-wrap")   -> wraps a second copy of the ASK; never leaves the client
+```
+
+Recovery needs three things: the link emailed to the account, the recovery code, and a second factor (authenticator or backup code). The server checks `auth` and the second factor, then releases the keyset and the recovery copy of the ASK, both ciphertext. The client opens the keyset with `wrap`, generates a **new Secret Key**, re-wraps the ASK under the new master password and new Secret Key, and registers OPAQUE again. The server accepts the new keyset only if its public keys are the ones on file, so recovery can never change who the account is to its organization. It then signs out every device and deletes the recovery code, which is single use.
+
+What this changes in the threat model:
+- The server still never holds anything that opens the vault. A database copy gives `SHA-256(auth)` and a ciphertext under a 128-bit key.
+- A person who holds the recovery code, controls the email inbox and has a two-step code can open the vault without the master password or the Secret Key. So the code must be stored apart from the Emergency Kit (which carries the backup codes), and the feature is off until the user turns it on.
+- Without a recovery code nothing changes: **Personal Vault contents are lost without the master password.** The user is told this at signup.
+
+**Not adopted:** escrowing the Personal Vault Key to the organization's Admins. The brief asks for an "escrowed recovery key" but also says admins must never be able to see Personal Vaults, and those two conflict. The recovery code gives the user a way back without giving anyone else a key.
 
 ---
 

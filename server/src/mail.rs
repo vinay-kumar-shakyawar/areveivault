@@ -1,5 +1,6 @@
 //! Outgoing email over SMTP. Optional: without `SMTP_HOST` nothing is sent.
-//! Only used for staff notifications, never for anything that carries vault data.
+//! Used for staff notifications and for account recovery links and security notices.
+//! Never for anything that carries vault data.
 
 use std::time::Duration;
 
@@ -10,6 +11,7 @@ use lettre::transport::smtp::authentication::Credentials;
 use lettre::{Address, AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 
 use crate::config::Smtp;
+use crate::state::AppState;
 
 pub struct Email<'a> {
     pub to: &'a [String],
@@ -52,4 +54,51 @@ pub async fn send(smtp: &Smtp, email: Email<'_>) -> anyhow::Result<()> {
     let transport: AsyncSmtpTransport<Tokio1Executor> = builder.build();
     transport.send(msg).await?;
     Ok(())
+}
+
+/// An outgoing email as kept by the test hook (`AppState::capture_mail`).
+#[derive(Debug, Clone)]
+pub struct SentMail {
+    /// The recipient; several are joined with ", ".
+    pub to: String,
+    pub cc: Vec<String>,
+    pub subject: String,
+    pub body: String,
+}
+
+/// Email one account holder in the background. A delivery failure is logged and never fails
+/// the request that caused it. The body may hold a single-use link, so it is never logged.
+pub fn send_to_user(st: &AppState, to: &str, subject: &str, lines: &[&str]) {
+    send_in_background(st, &[to.to_string()], &[], subject, lines);
+}
+
+/// Email staff in the background (e.g. about a new account). Nothing is sent without recipients.
+pub fn send_to_staff(st: &AppState, to: &[String], cc: &[String], subject: &str, lines: &[&str]) {
+    if !to.is_empty() {
+        send_in_background(st, to, cc, subject, lines);
+    }
+}
+
+fn send_in_background(st: &AppState, to: &[String], cc: &[String], subject: &str, lines: &[&str]) {
+    let mut body = lines.join("\r\n");
+    body.push_str("\r\n\r\nArevei Vault\r\n");
+    body.push_str(&st.cfg.public_origin);
+    body.push_str("\r\n");
+    let mail = SentMail { to: to.join(", "), cc: cc.to_vec(), subject: subject.to_string(), body };
+    if st.captured(mail.clone()) {
+        return;
+    }
+    if st.cfg.smtp.is_none() {
+        tracing::warn!(target: "mail", subject, "SMTP is not configured: email not sent");
+        return;
+    }
+    let to = to.to_vec();
+    let st = st.clone();
+    tokio::spawn(async move {
+        let Some(smtp) = &st.cfg.smtp else { return };
+        let email = Email { to: &to, cc: &mail.cc, reply_to: None, subject: &mail.subject, body: mail.body };
+        if let Err(e) = send(smtp, email).await {
+            tracing::error!(target: "mail", subject = %mail.subject, error = %format!("{e:#}"), "could not send email");
+        }
+    });
 }

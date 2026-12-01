@@ -411,6 +411,7 @@ fn clone_user(u: &User) -> User {
         secret_key: u.secret_key.clone(),
         user_id: u.user_id.clone(),
         totp_secret: u.totp_secret.clone(),
+        backup_codes: u.backup_codes.clone(),
         pinned: None,
         session: u.session.clone(),
     }

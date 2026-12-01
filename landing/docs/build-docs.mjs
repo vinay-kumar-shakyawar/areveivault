@@ -22,9 +22,9 @@ export const PAGES = [
   { group: "Using your vault", slug: "password-generator", title: "Password generator", desc: "Generate strong passwords and passphrases." },
   { group: "Using your vault", slug: "security-checkup", title: "Security check-up", desc: "Find weak, reused, old and breached passwords." },
   { group: "Browser extension", slug: "browser-extension", title: "Browser extension", desc: "Install the extension, autofill logins, and save new passwords as you go." },
-  { group: "Account and team", slug: "settings", title: "Settings and devices", desc: "Auto-lock, clipboard clearing, theme, your Secret Key and signed-in devices." },
+  { group: "Account and team", slug: "settings", title: "Settings and devices", desc: "Auto-lock, clipboard clearing, theme, your Secret Key, backup and recovery codes, and signed-in devices." },
   { group: "Account and team", slug: "team", title: "Work with a team", desc: "Invite people, approve them, share projects, set access and offboard cleanly." },
-  { group: "Account and team", slug: "account-recovery", title: "Lost access and recovery", desc: "What to do if you lose your master password, Secret Key, phone or laptop." },
+  { group: "Account and team", slug: "account-recovery", title: "Lost access and recovery", desc: "What to do if you lose your master password, Secret Key, authenticator app, phone or laptop." },
   { group: "Help", slug: "troubleshooting", title: "Troubleshooting and FAQ", desc: "Fixes for common problems and answers to common questions." },
 ];
 

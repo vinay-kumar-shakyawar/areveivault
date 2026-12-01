@@ -2,11 +2,13 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, Menu, Plus, RefreshCw, Search } from "lucide-react";
 import type { VaultSummary } from "@arevei/client";
 import { Button, IconButton } from "@arevei/ui";
+import { formatWhen } from "../components/BackupCodes";
 import { GeneratorPanel } from "../components/Generator";
 import { errorMessage, refresh, useApp } from "../lib/app";
 import { useEngine } from "../lib/hooks";
 import { isListView, type View } from "../lib/nav";
 import { toast } from "../lib/toast";
+import { cancelMfaReset } from "./AccountRecovery";
 import { AdminScreen } from "./Admin";
 import { CommandPalette } from "./CommandPalette";
 import { ItemDetail } from "./ItemDetail";
@@ -18,7 +20,7 @@ import { Sidebar } from "./Sidebar";
 import { ToolsScreen } from "./Tools";
 
 export function VaultShell() {
-  const { warnings, session } = useApp();
+  const { warnings, session, security } = useApp();
   const { data: vl } = useEngine<{ vaults: VaultSummary[]; clients: { id: string; name: string }[] }>("list_vaults", {});
   const [view, setView] = useState<View>({ k: "all" });
   const [selected, setSelected] = useState<string | null>(null);
@@ -166,6 +168,17 @@ export function VaultShell() {
               {warnings[0]}
               {warnings.length > 1 ? ` (+${warnings.length - 1} more)` : ""}
             </span>
+          </div>
+        ) : null}
+        {security?.mfa_reset ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-surface px-4 py-2 text-[12px] text-warning" role="alert" data-testid="mfa-reset-banner">
+            <span className="inline-flex items-center gap-1.5">
+              <AlertTriangle className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden />
+              Two-step verification on this account is set to be reset{security.mfa_reset.effective_at ? ` on ${formatWhen(security.mfa_reset.effective_at)}` : ""}. If that was not you, cancel it.
+            </span>
+            <button className="underline underline-offset-2 hover:text-fg" onClick={() => void cancelMfaReset()}>
+              Cancel reset
+            </button>
           </div>
         ) : null}
         <div className="min-h-0 flex-1">{main}</div>

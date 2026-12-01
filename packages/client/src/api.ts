@@ -44,6 +44,29 @@ export interface Session {
   device_id: string;
 }
 
+/** A reset of two-step verification: emailed, waiting out its delay, or ready to finish. */
+export interface MfaResetState {
+  status: "email_sent" | "pending" | "ready";
+  confirmed_at?: number;
+  effective_at?: number;
+}
+
+/** A new authenticator seed awaiting its first code. */
+export interface TotpEnrolment {
+  enroll_token: string;
+  totp_secret: string;
+  otpauth_uri: string;
+}
+
+export interface AccountSecurity {
+  /** Whether the server can email recovery links and security notices. */
+  email_enabled: boolean;
+  authenticator_since: number | null;
+  backup_codes: { remaining: number; total: number };
+  recovery_code: { created_at: number } | null;
+  mfa_reset: MfaResetState | null;
+}
+
 export interface KeyGrant {
   keyring_id: string;
   key_version: number;
@@ -122,18 +145,42 @@ export class Api {
     registration_upload: string;
     keyset: unknown;
     org_bootstrap?: unknown;
-  }) => this.request<{ pending_token: string; totp_secret: string; otpauth_uri: string }>("POST", "/auth/register/finish", b);
+  }) =>
+    this.request<{ pending_token: string; totp_secret: string; otpauth_uri: string; backup_codes?: string[] }>(
+      "POST",
+      "/auth/register/finish",
+      b,
+    );
   confirmTotp = (b: { pending_token: string; code: string; device_name: string }) =>
     this.request<Session & { session_token: string }>("POST", "/auth/mfa/totp/confirm", b);
   loginStart = (b: { email: string; credential_request: string }) =>
     this.request<{ credential_response: string; login_token: string }>("POST", "/auth/login/start", b);
   loginFinish = (b: { login_token: string; credential_finalization: string }) =>
-    this.request<{ mfa_token: string; methods: string[] }>("POST", "/auth/login/finish", b);
-  /** `persistent` (browser extension): the session has no idle or absolute timeout. */
+    this.request<{ mfa_token: string; methods: string[]; mfa_reset?: MfaResetState }>("POST", "/auth/login/finish", b);
+  /** `code` is the authenticator's 6-digit code or a backup code. `persistent` (browser extension): the session has no idle or absolute timeout. */
   verifyMfa = (b: { mfa_token: string; code: string; device_name: string; persistent?: boolean }) =>
     this.request<Session & { session_token: string }>("POST", "/auth/mfa/verify", b);
   logout = () => this.request<void>("POST", "/auth/logout");
   session = () => this.request<Session>("GET", "/auth/session");
+
+  // ---- account recovery (signed out) ----
+  /** Lost authenticator: `mfa_token` proves the password step of sign-in. */
+  mfaResetRequest = (mfa_token: string) => this.request<MfaResetState>("POST", "/auth/mfa/reset/request", { mfa_token });
+  mfaResetConfirm = (token: string) => this.request<MfaResetState>("POST", "/auth/mfa/reset/confirm", { token });
+  mfaResetCancel = (token: string) => this.request<void>("POST", "/auth/mfa/reset/cancel", { token });
+  mfaResetStart = (mfa_token: string) => this.request<TotpEnrolment>("POST", "/auth/mfa/reset/start", { mfa_token });
+  mfaResetFinish = (b: { enroll_token: string; code: string; device_name: string; persistent?: boolean }) =>
+    this.request<Session & { session_token: string; backup_codes: string[] }>("POST", "/auth/mfa/reset/finish", b);
+  /** Forgotten master password. Always succeeds, whether or not the account can be recovered. */
+  recoveryRequest = (email: string) => this.request<void>("POST", "/auth/recovery/request", { email });
+  recoveryStart = (b: { token: string; auth: string; code: string; registration_request: string }) =>
+    this.request<{ recovery_token: string; email: string; keyset: unknown; wrapped_ask: string; registration_response: string }>(
+      "POST",
+      "/auth/recovery/start",
+      b,
+    );
+  recoveryFinish = (b: { recovery_token: string; registration_upload: string; keyset: unknown; device_name: string }) =>
+    this.request<Session & { session_token: string }>("POST", "/auth/recovery/finish", b);
 
   // ---- account ----
   keyset = () => this.request<any>("GET", "/keyset");
@@ -141,6 +188,16 @@ export class Api {
   putPrefs = (blob: string) => this.request<{ blob: string }>("PUT", "/prefs", { blob });
   devices = () => this.request<any[]>("GET", "/devices");
   revokeDevice = (id: string) => this.request<void>("DELETE", `/devices/${encodeURIComponent(id)}`);
+
+  // ---- account recovery (signed in). `proof` is a fresh `mfa_token`: see flows.ts `loginPassword`. ----
+  accountSecurity = () => this.request<AccountSecurity>("GET", "/account/security");
+  regenerateBackupCodes = (proof: string) => this.request<{ backup_codes: string[] }>("POST", "/account/mfa/backup-codes", { proof });
+  totpChangeStart = (proof: string) => this.request<TotpEnrolment>("POST", "/account/mfa/totp/start", { proof });
+  totpChangeConfirm = (b: { enroll_token: string; code: string }) =>
+    this.request<{ backup_codes: string[] }>("POST", "/account/mfa/totp/confirm", b);
+  cancelMfaReset = () => this.request<void>("DELETE", "/account/mfa/reset");
+  putRecoveryCode = (b: { proof: string; auth: string; wrapped_ask: string }) => this.request<void>("PUT", "/account/recovery-code", b);
+  deleteRecoveryCode = () => this.request<void>("DELETE", "/account/recovery-code");
 
   // ---- sync ----
   sync = (since: number) => this.request<any>("GET", `/sync?since=${since}`);

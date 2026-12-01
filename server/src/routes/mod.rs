@@ -6,6 +6,7 @@ pub mod contact;
 pub mod events;
 pub mod items;
 pub mod org;
+pub mod recovery;
 pub mod sync;
 pub mod vaults;
 
@@ -52,11 +53,27 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/mfa/verify", post(auth::mfa_verify))
         .route("/auth/logout", post(auth::logout))
         .route("/auth/session", get(auth::session))
+        // account recovery: lost authenticator (reset after a waiting period)
+        .route("/auth/mfa/reset/request", post(recovery::mfa_reset_request))
+        .route("/auth/mfa/reset/confirm", post(recovery::mfa_reset_confirm))
+        .route("/auth/mfa/reset/cancel", post(recovery::mfa_reset_cancel))
+        .route("/auth/mfa/reset/start", post(recovery::mfa_reset_start))
+        .route("/auth/mfa/reset/finish", post(recovery::mfa_reset_finish))
+        // account recovery: forgotten master password (recovery code)
+        .route("/auth/recovery/request", post(recovery::recovery_request))
+        .route("/auth/recovery/start", post(recovery::recovery_start))
+        .route("/auth/recovery/finish", post(recovery::recovery_finish))
         // account
         .route("/keyset", get(account::keyset))
         .route("/prefs", get(account::get_prefs).put(account::put_prefs))
         .route("/devices", get(account::devices))
         .route("/devices/{id}", delete(account::revoke_device))
+        .route("/account/security", get(recovery::security))
+        .route("/account/mfa/backup-codes", post(recovery::regenerate_backup_codes))
+        .route("/account/mfa/totp/start", post(recovery::totp_change_start))
+        .route("/account/mfa/totp/confirm", post(recovery::totp_change_confirm))
+        .route("/account/mfa/reset", delete(recovery::mfa_reset_cancel_signed_in))
+        .route("/account/recovery-code", put(recovery::put_recovery_code).delete(recovery::delete_recovery_code))
         // sync
         .route("/sync", get(sync::sync))
         .route("/events", get(events::events))

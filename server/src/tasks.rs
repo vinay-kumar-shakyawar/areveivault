@@ -1,4 +1,5 @@
-//! Background maintenance: trash purge (30 days), expired sessions/tokens, audit checkpoints.
+//! Background maintenance: trash purge (30 days), expired sessions/tokens, audit checkpoints,
+//! lapsed resets of two-step verification and their reminders.
 
 use std::time::Duration;
 
@@ -24,6 +25,7 @@ pub fn spawn(state: AppState) {
 pub async fn run_once(state: &AppState) -> ApiResult<()> {
     purge_trash(state).await?;
     cleanup_sessions(state).await?;
+    crate::routes::recovery::maintain(state).await?;
     checkpoint_all(state).await?;
     Ok(())
 }

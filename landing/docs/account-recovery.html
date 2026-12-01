@@ -5,8 +5,8 @@
           <tbody>
             <tr><td>Your Secret Key</td><td>Yes, if you have your Emergency Kit or a device that is still signed in.</td></tr>
             <tr><td>Your laptop or phone</td><td>Yes. Sign in on another device and sign the lost one out.</td></tr>
-            <tr><td>Your master password</td><td>No, not for your Personal Vault. Shared projects can be given back to you by an administrator.</td></tr>
-            <tr><td>Your authenticator app</td><td>Only if you kept the setup key or a backup of the app.</td></tr>
+            <tr><td>Your master password</td><td>Yes, if you created a recovery code beforehand. Without one, your Personal Vault can't be recovered; shared projects can be given back to you by an administrator.</td></tr>
+            <tr><td>Your authenticator app</td><td>Yes. Use a backup code, move to a new app from a signed-in device, or reset it by email (takes 7 days).</td></tr>
           </tbody>
         </table>
 
@@ -25,8 +25,17 @@
         </ol>
         <p>A locked vault on the lost device stays encrypted. Without your master password it can't be opened.</p>
 
-        <h2>I forgot my master password</h2>
-        <p>We can't reset it, because we never have it. There is no “forgot password” link, by design.</p>
+        <h2 id="master-password">I forgot my master password</h2>
+        <p>We can't reset it, because we never have it. What you can do depends on whether you created a recovery code.</p>
+        <h3>With a recovery code</h3>
+        <ol>
+          <li>On the sign-in page, press <strong>Forgot master password?</strong>, enter your email and press <strong>Email me a recovery link</strong>.</li>
+          <li>Open the link in the email. It works for one hour.</li>
+          <li>Enter your recovery code (it starts with <code>AVR1-</code>), a code from your authenticator app or a backup code, and a new master password.</li>
+          <li>Download the new Emergency Kit and confirm the last 4 characters of the new Secret Key.</li>
+        </ol>
+        <p>Recovery gives you a new master password and a new Secret Key. Every other device is signed out, your old Emergency Kit stops working, and the recovery code is used up. Create a new one in <a href="settings.html#recovery">Settings</a> afterwards.</p>
+        <h3>Without a recovery code</h3>
         <ul>
           <li>Try the variations you might have used. After several wrong attempts in a row you have to wait before trying again.</li>
           <li>Check your Emergency Kit: it has a line where you may have written the master password by hand.</li>
@@ -34,21 +43,35 @@
         </ul>
         <p>If none of that works, your Personal Vault can't be recovered. You can create a new account. If you belong to a team, an administrator can invite the new account and give it access to the shared projects again.</p>
 
-        <h2>I lost my authenticator app</h2>
-        <p>You need a 6-digit code every time you sign in, so losing the app locks you out of new sign-ins.</p>
-        <ul>
-          <li>If your authenticator app has cloud backup (Authy, Google Authenticator and Microsoft Authenticator all offer it), restore it on your new phone.</li>
-          <li>If you saved the setup key from sign-up, add it to a new authenticator app.</li>
-          <li>A device that is already signed in keeps working: unlocking does not ask for a code. Use it to export your vault.</li>
-        </ul>
-        <div class="docs-note docs-warn">
-          <p><strong>Do this today:</strong> turn on backup in your authenticator app, or add the Arevei Vault code to a second device. There is currently no way to reset two-step verification from inside the app.</p>
+        <h2 id="authenticator">I lost my authenticator app</h2>
+        <p>You need a two-step code every time you sign in. There are three ways back, from fastest to slowest.</p>
+        <h3>1. Use a backup code</h3>
+        <p>Your Emergency Kit lists ten backup codes. On the <strong>Two-step verification</strong> screen, type one in place of the 6-digit code. Each code works once. Then set up a new authenticator app as described next.</p>
+        <h3>2. Move to a new app from a signed-in device</h3>
+        <ol>
+          <li>Open <strong>Settings</strong> and find <strong>Account recovery</strong>.</li>
+          <li>Beside <strong>Authenticator app</strong>, press <strong>Move to a new app…</strong> and enter your master password.</li>
+          <li>Scan the QR code with the new app and enter the code it shows.</li>
+          <li>Save the new backup codes. The old app and the old codes stop working.</li>
+        </ol>
+        <h3>3. Reset it by email</h3>
+        <p>If you have no backup code and no signed-in device:</p>
+        <ol>
+          <li>Sign in with your email, master password and Secret Key. On the <strong>Two-step verification</strong> screen, press <strong>Lost your authenticator app?</strong>, then <strong>Email me a reset link</strong>.</li>
+          <li>Open the link in the email within 24 hours and press <strong>Confirm the reset</strong>.</li>
+          <li>Wait 7 days. We email you the date, and a reminder the day before.</li>
+          <li>Sign in again. You are asked to set up a new authenticator app, and you get new backup codes.</li>
+        </ol>
+        <div class="docs-note">
+          <p><strong>Why 7 days?</strong> The wait gives you time to notice and stop a reset you did not ask for. Every signed-in device shows a warning with a <strong>Cancel reset</strong> button, the emails carry a cancel link, and signing in with your authenticator app cancels the reset automatically.</p>
         </div>
+        <p>If your authenticator app has cloud backup (Authy, Google Authenticator and Microsoft Authenticator all offer it), restoring it on your new phone is quicker than any of these.</p>
 
         <h2>Prepare before anything goes wrong</h2>
         <ul>
           <li>Print your Emergency Kit and keep it somewhere safe and offline, such as with your passport.</li>
-          <li>Write your master password on the printed kit if you are worried about forgetting it, and store the kit accordingly.</li>
+          <li>Create a recovery code in <a href="settings.html#recovery">Settings</a>, print its page, and keep it somewhere other than the Emergency Kit.</li>
+          <li>Check under <strong>Settings</strong> how many backup codes you have left, and make new ones before they run out.</li>
           <li>Turn on backup in your authenticator app.</li>
           <li>Download an <a href="import-export.html">encrypted export</a> now and then, and keep its password with the kit.</li>
           <li>In a team, keep at least two owners.</li>

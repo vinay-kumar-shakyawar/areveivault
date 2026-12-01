@@ -30,7 +30,28 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     NoContent: { description: No content }
+  requestBodies:
+    Proof:
+      description: "A fresh mfa_token from /auth/login/finish, proving the master password again. Consumed."
+      required: true
+      content: { application/json: { schema: { type: object, required: [proof], properties: { proof: { type: string } } } } }
   schemas:
+    MfaReset:
+      type: object
+      properties:
+        status: { type: string, enum: [email_sent, pending, ready] }
+        confirmed_at: { type: integer }
+        effective_at: { type: integer }
+    TotpEnrolment:
+      type: object
+      properties:
+        enroll_token: { type: string }
+        totp_secret: { type: string }
+        otpauth_uri: { type: string }
+    BackupCodes:
+      type: object
+      properties:
+        backup_codes: { type: array, items: { type: string } }
     Error:
       type: object
       required: [error, message]
@@ -251,16 +272,122 @@ paths:
       parameters: [{ $ref: "#/components/parameters/CsrfHeader" }]
       requestBody: { required: true, content: { application/json: { schema: { type: object, required: [login_token, credential_finalization], properties: { login_token: { type: string }, credential_finalization: { type: string } } } } } }
       responses:
-        "200": { description: Password OK; MFA required, content: { application/json: { schema: { type: object, properties: { mfa_token: { type: string }, methods: { type: array, items: { type: string, enum: [totp] } } } } } } }
+        "200": { description: Password OK; MFA required, content: { application/json: { schema: { type: object, properties: { mfa_token: { type: string }, methods: { type: array, items: { type: string, enum: [totp, backup_code] } }, mfa_reset: { $ref: "#/components/schemas/MfaReset" } } } } } }
         "401": { $ref: "#/components/responses/Error" }
   /auth/mfa/verify:
     post:
       security: []
       parameters: [{ $ref: "#/components/parameters/CsrfHeader" }]
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [mfa_token, code], properties: { mfa_token: { type: string }, code: { type: string }, device_name: { type: string }, persistent: { type: boolean, description: "Browser extension: no idle or absolute session timeout" } } } } } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [mfa_token, code], properties: { mfa_token: { type: string }, code: { type: string, description: "Authenticator 6-digit code, or an unused backup code" }, device_name: { type: string }, persistent: { type: boolean, description: "Browser extension: no idle or absolute session timeout" } } } } } }
       responses:
         "200": { description: Session cookie set, content: { application/json: { schema: { $ref: "#/components/schemas/Session" } } } }
         "401": { $ref: "#/components/responses/Error" }
+  /auth/mfa/reset/request:
+    post:
+      description: Lost authenticator. Emails a confirmation link to the account. Needs the password step of sign-in.
+      security: []
+      parameters: [{ $ref: "#/components/parameters/CsrfHeader" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [mfa_token], properties: { mfa_token: { type: string } } } } } }
+      responses:
+        "200": { description: Reset state, content: { application/json: { schema: { $ref: "#/components/schemas/MfaReset" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+  /auth/mfa/reset/confirm:
+    post:
+      description: The emailed link. Starts the 7-day wait.
+      security: []
+      parameters: [{ $ref: "#/components/parameters/CsrfHeader" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [token], properties: { token: { type: string } } } } } }
+      responses:
+        "200": { description: Reset state, content: { application/json: { schema: { $ref: "#/components/schemas/MfaReset" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+  /auth/mfa/reset/cancel:
+    post:
+      security: []
+      parameters: [{ $ref: "#/components/parameters/CsrfHeader" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [token], properties: { token: { type: string } } } } } }
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
+        "400": { $ref: "#/components/responses/Error" }
+  /auth/mfa/reset/start:
+    post:
+      description: After the wait. Returns a new authenticator seed.
+      security: []
+      parameters: [{ $ref: "#/components/parameters/CsrfHeader" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [mfa_token], properties: { mfa_token: { type: string } } } } } }
+      responses:
+        "200": { description: New seed, content: { application/json: { schema: { $ref: "#/components/schemas/TotpEnrolment" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+  /auth/mfa/reset/finish:
+    post:
+      security: []
+      parameters: [{ $ref: "#/components/parameters/CsrfHeader" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [enroll_token, code], properties: { enroll_token: { type: string }, code: { type: string }, device_name: { type: string }, persistent: { type: boolean } } } } } }
+      responses:
+        "200": { description: "Session cookie set. Session plus session_token and backup_codes", content: { application/json: { schema: { $ref: "#/components/schemas/Session" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+  /auth/recovery/request:
+    post:
+      description: Forgotten master password. Always 204; emails a link only if the account has a recovery code.
+      security: []
+      parameters: [{ $ref: "#/components/parameters/CsrfHeader" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [email], properties: { email: { type: string } } } } } }
+      responses: { "204": { $ref: "#/components/responses/NoContent" } }
+  /auth/recovery/start:
+    post:
+      security: []
+      parameters: [{ $ref: "#/components/parameters/CsrfHeader" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [token, auth, code, registration_request], properties: { token: { type: string }, auth: { type: string, description: "32 bytes derived from the recovery code, base64" }, code: { type: string }, registration_request: { type: string } } } } } }
+      responses:
+        "200": { description: Ciphertext to re-wrap, content: { application/json: { schema: { type: object, properties: { recovery_token: { type: string }, email: { type: string }, keyset: { $ref: "#/components/schemas/EncryptedKeyset" }, wrapped_ask: { type: string }, registration_response: { type: string } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+  /auth/recovery/finish:
+    post:
+      security: []
+      parameters: [{ $ref: "#/components/parameters/CsrfHeader" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [recovery_token, registration_upload, keyset], properties: { recovery_token: { type: string }, registration_upload: { type: string }, keyset: { $ref: "#/components/schemas/EncryptedKeyset" }, device_name: { type: string } } } } } }
+      responses:
+        "200": { description: Session cookie set, content: { application/json: { schema: { $ref: "#/components/schemas/Session" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+  /account/security:
+    get:
+      responses: { "200": { description: Recovery status, content: { application/json: { schema: { type: object, properties: { email_enabled: { type: boolean }, authenticator_since: { type: [integer, "null"] }, backup_codes: { type: object, properties: { remaining: { type: integer }, total: { type: integer } } }, recovery_code: { type: [object, "null"], properties: { created_at: { type: integer } } }, mfa_reset: { oneOf: [{ $ref: "#/components/schemas/MfaReset" }, { type: "null" }] } } } } } } }
+  /account/mfa/backup-codes:
+    post:
+      parameters: [{ $ref: "#/components/parameters/CsrfHeader" }]
+      requestBody: { $ref: "#/components/requestBodies/Proof" }
+      responses:
+        "200": { description: New codes, content: { application/json: { schema: { $ref: "#/components/schemas/BackupCodes" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+  /account/mfa/totp/start:
+    post:
+      parameters: [{ $ref: "#/components/parameters/CsrfHeader" }]
+      requestBody: { $ref: "#/components/requestBodies/Proof" }
+      responses:
+        "200": { description: New seed, content: { application/json: { schema: { $ref: "#/components/schemas/TotpEnrolment" } } } }
+        "403": { $ref: "#/components/responses/Error" }
+  /account/mfa/totp/confirm:
+    post:
+      parameters: [{ $ref: "#/components/parameters/CsrfHeader" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [enroll_token, code], properties: { enroll_token: { type: string }, code: { type: string } } } } } }
+      responses:
+        "200": { description: Authenticator replaced, content: { application/json: { schema: { $ref: "#/components/schemas/BackupCodes" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+  /account/mfa/reset:
+    delete:
+      parameters: [{ $ref: "#/components/parameters/CsrfHeader" }]
+      responses: { "204": { $ref: "#/components/responses/NoContent" } }
+  /account/recovery-code:
+    put:
+      parameters: [{ $ref: "#/components/parameters/CsrfHeader" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [proof, auth, wrapped_ask], properties: { proof: { type: string }, auth: { type: string }, wrapped_ask: { type: string } } } } } }
+      responses:
+        "204": { $ref: "#/components/responses/NoContent" }
+        "403": { $ref: "#/components/responses/Error" }
+    delete:
+      parameters: [{ $ref: "#/components/parameters/CsrfHeader" }]
+      responses: { "204": { $ref: "#/components/responses/NoContent" } }
   /auth/logout:
     post:
       parameters: [{ $ref: "#/components/parameters/CsrfHeader" }]

@@ -17,6 +17,7 @@ use crate::item::{self, EncryptedItem, Item, ItemData};
 use crate::kdf::{self, Derived, KdfParams};
 use crate::keys::{random_bytes, SymKey};
 use crate::keyset::{EncryptedKeyset, PublicKeys, UnlockedKeyset};
+use crate::recovery::{self, RecoveryKey};
 use crate::secret_key::SecretKey;
 use crate::share::KeyGrant;
 use crate::sign::MembershipCert;
@@ -214,6 +215,9 @@ impl Engine {
             "create_account" => self.create_account(a),
             "unlock" => self.unlock(a),
             "rekey" => self.rekey(a),
+            "create_recovery_code" => self.create_recovery_code(),
+            "recovery_auth" => Ok(json!({ "auth": b64(&*RecoveryKey::parse(&arg::<String>(a, "recovery_code")?)?.auth()) })),
+            "recover" => self.recover(a),
             "lock" => {
                 *self = Engine::default();
                 Ok(json!({}))
@@ -449,6 +453,37 @@ impl Engine {
         let params: KdfParams = arg(a, "kdf")?;
         let auk = self.derived.as_ref().ok_or(Error::Invalid("call derive first".into()))?.auk.clone();
         Ok(json!({ "keyset": self.ks()?.encrypt(&auk, params, &salt) }))
+    }
+
+    /// A new recovery code for the unlocked account. The server gets `auth` (it keeps a hash)
+    /// and `wrapped_ask`; the code itself is shown to the user once and stored nowhere.
+    fn create_recovery_code(&self) -> Result<Value> {
+        let ks = self.ks()?;
+        let key = RecoveryKey::generate();
+        Ok(json!({
+            "recovery_code": key.format(),
+            "auth": b64(&*key.auth()),
+            "wrapped_ask": ks.wrap_ask(&key.wrap_key(), recovery::WRAP_CONTEXT),
+        }))
+    }
+
+    /// Account recovery: after `derive` with the new master password, a new Secret Key and a
+    /// fresh salt, open the keyset with the recovery code's copy of the ASK and wrap it again
+    /// under the new secrets. Leaves the engine unlocked; OPAQUE is then registered again with
+    /// the new K_auth. A wrong code fails here, before the server replaces anything.
+    fn recover(&mut self, a: &Value) -> Result<Value> {
+        let key = RecoveryKey::parse(&arg::<String>(a, "recovery_code")?)?;
+        let enc: EncryptedKeyset = arg(a, "keyset")?;
+        let salt: [u8; 16] = unb64_array(&arg::<String>(a, "salt")?)?;
+        let params: KdfParams = arg(a, "kdf")?;
+        params.validate()?;
+        let auk = self.derived.as_ref().ok_or(Error::Invalid("call derive first".into()))?.auk.clone();
+        let ks = enc.decrypt_with_wrapped_ask(&key.wrap_key(), &arg::<String>(a, "wrapped_ask")?, recovery::WRAP_CONTEXT)?;
+        let new = ks.encrypt(&auk, params, &salt);
+        let user_id = ks.user_id.clone();
+        self.keyset = Some(ks);
+        self.install_personal_vault();
+        Ok(json!({ "keyset": new, "user_id": user_id }))
     }
 
     fn install_personal_vault(&mut self) {
@@ -1189,6 +1224,43 @@ mod tests {
         r["created_by"] = json!(user);
         r["updated_by"] = json!(user);
         r
+    }
+
+    #[test]
+    fn recovery_code_replaces_password_and_secret_key() {
+        let mut e = Engine::new();
+        let (keyset, old_sk, _) = signup(&mut e, "u1", "a@arevei.com", None);
+        let req = e.call("encrypt_item", json!({"vault_id": "u1", "item": login_item("GitHub", "https://github.com", "pw1"), "now": NOW})).unwrap();
+        let rc = e.call("create_recovery_code", json!({})).unwrap();
+        let code = rc["recovery_code"].as_str().unwrap().to_string();
+        assert_eq!(e.call("recovery_auth", json!({"recovery_code": code})).unwrap()["auth"], rc["auth"]);
+        assert!(matches!(Engine::new().call("create_recovery_code", json!({})), Err(Error::Locked)));
+
+        // A new browser: no master password, no Secret Key, only the recovery code.
+        let mut e2 = Engine::new();
+        let sk2 = e2.call("generate_secret_key", json!({})).unwrap()["secret_key"].as_str().unwrap().to_string();
+        let p2 = e2.call("new_account_params", json!({})).unwrap();
+        e2.call("derive", json!({"password": "A-Brand-New-Passphrase-7", "secret_key": sk2, "salt": p2["salt"], "kdf": p2["kdf"]})).unwrap();
+        let wrong = e2.call("create_recovery_code", json!({}));
+        assert!(wrong.is_err());
+        let other = RecoveryKey::generate().format();
+        let args = |c: &str| json!({"recovery_code": c, "keyset": keyset, "wrapped_ask": rc["wrapped_ask"], "salt": p2["salt"], "kdf": p2["kdf"]});
+        assert!(matches!(e2.call("recover", args(&other)), Err(Error::Decrypt)));
+        let out = e2.call("recover", args(&code)).unwrap();
+        assert_eq!(out["user_id"], "u1");
+        // Same identity keys, new wrapping.
+        assert_eq!(out["keyset"]["public_keys"], keyset["public_keys"]);
+        assert_ne!(out["keyset"]["wrapped_ask"], keyset["wrapped_ask"]);
+        e2.call("sync_apply", json!({"items": [row_from_req(&req, "u1")]})).unwrap();
+        assert_eq!(e2.call("get_item", json!({"id": req["id"]})).unwrap()["item"]["data"]["password"], "pw1");
+
+        // The new secrets unlock the new keyset; the old ones no longer do.
+        let mut e3 = Engine::new();
+        e3.call("derive", json!({"password": "A-Brand-New-Passphrase-7", "secret_key": sk2, "salt": p2["salt"], "kdf": p2["kdf"]})).unwrap();
+        e3.call("unlock", json!({"keyset": out["keyset"]})).unwrap();
+        let mut e4 = Engine::new();
+        e4.call("derive", json!({"password": "Correct-Horse-Battery-9", "secret_key": old_sk, "salt": p2["salt"], "kdf": p2["kdf"]})).unwrap();
+        assert!(e4.call("unlock", json!({"keyset": out["keyset"]})).is_err());
     }
 
     #[test]

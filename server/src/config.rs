@@ -28,6 +28,10 @@ pub struct Config {
     /// Who is told about a landing-page self-hosting request.
     pub contact_notify_to: Vec<String>,
     pub contact_notify_cc: Vec<String>,
+    /// Who is told about each new account. `SIGNUP_NOTIFY_TO` / `SIGNUP_NOTIFY_CC`; when
+    /// `SIGNUP_NOTIFY_TO` is unset, the contact-form recipients are used.
+    pub signup_notify_to: Vec<String>,
+    pub signup_notify_cc: Vec<String>,
 }
 
 /// Deliberately not `Debug`: holds the SMTP password.
@@ -72,6 +76,12 @@ impl Config {
                 from_name: plain("SMTP_FROM_NAME"),
             }),
         };
+        let contact_notify_to = list("CONTACT_NOTIFY_TO");
+        let contact_notify_cc = list("CONTACT_NOTIFY_CC");
+        let (signup_notify_to, signup_notify_cc) = match list("SIGNUP_NOTIFY_TO") {
+            to if to.is_empty() => (contact_notify_to.clone(), contact_notify_cc.clone()),
+            to => (to, list("SIGNUP_NOTIFY_CC")),
+        };
         Ok(Config {
             database_url: std::env::var("DATABASE_URL").context("DATABASE_URL is required")?,
             redis_url: get("REDIS_URL", "redis://127.0.0.1:6379"),
@@ -88,8 +98,10 @@ impl Config {
             redis_prefix: get("REDIS_PREFIX", "av"),
             trash_retention_secs: 30 * 24 * 3600,
             smtp,
-            contact_notify_to: list("CONTACT_NOTIFY_TO"),
-            contact_notify_cc: list("CONTACT_NOTIFY_CC"),
+            contact_notify_to,
+            contact_notify_cc,
+            signup_notify_to,
+            signup_notify_cc,
         })
     }
 }

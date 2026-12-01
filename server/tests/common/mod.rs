@@ -63,6 +63,8 @@ pub async fn spawn_with(f: impl FnOnce(&mut Config)) -> TestApp {
         smtp: None,
         contact_notify_to: Vec::new(),
         contact_notify_cc: Vec::new(),
+        signup_notify_to: Vec::new(),
+        signup_notify_cc: Vec::new(),
     };
     f(&mut cfg);
     let state = {
@@ -136,8 +138,58 @@ pub struct User {
     pub secret_key: String,
     pub user_id: String,
     pub totp_secret: String,
+    pub backup_codes: Vec<String>,
     pub pinned: Option<String>,
     pub session: Value,
+}
+
+pub fn strings(v: &Value) -> Vec<String> {
+    v.as_array().map(|a| a.iter().filter_map(|c| c.as_str().map(String::from)).collect()).unwrap_or_default()
+}
+
+/// The current authenticator code for `secret`, one time step on so it is never a replay.
+pub fn next_totp(app: &TestApp, secret: &str) -> String {
+    app.state.advance_clock(30);
+    TotpConfig::new(secret).unwrap().code_at(app.state.now() as u64).unwrap().code
+}
+
+/// The password step of sign-in (prelogin + OPAQUE) in a fresh engine. `Ok` carries the engine
+/// (holding the derived keys) and the `/auth/login/finish` body with its `mfa_token`.
+pub async fn password_step(app: &TestApp, email: &str, password: &str, secret_key: &str) -> Result<(Engine, Value), Resp> {
+    let mut engine = Engine::new();
+    let pre = app.call("POST", "/auth/prelogin", None, Some(json!({"email": email}))).await;
+    assert_eq!(pre.status, StatusCode::OK);
+    e(&mut engine, "derive", json!({"password": password, "secret_key": secret_key, "salt": pre.body["salt"], "kdf": pre.body["kdf"]}));
+    let start = e(&mut engine, "opaque_login_start", json!({}));
+    let s = app.call("POST", "/auth/login/start", None, Some(json!({"email": email, "credential_request": start["message"]}))).await;
+    if s.status != StatusCode::OK {
+        return Err(s);
+    }
+    let fin = match engine.call("opaque_login_finish", json!({"response": s.body["credential_response"]})) {
+        Ok(v) => v,
+        Err(_) => return Err(Resp { status: StatusCode::UNAUTHORIZED, body: Value::Null, headers: Default::default() }),
+    };
+    let f = app
+        .call("POST", "/auth/login/finish", None, Some(json!({"login_token": s.body["login_token"], "credential_finalization": fin["finalization"]})))
+        .await;
+    if f.status != StatusCode::OK {
+        return Err(f);
+    }
+    Ok((engine, f.body))
+}
+
+/// A fresh proof of the master password for a signed-in user (the `proof` of `/account/...`).
+pub async fn proof(app: &TestApp, u: &User) -> String {
+    let (_, body) = password_step(app, &u.email, PASSWORD, &u.secret_key).await.expect("password step");
+    body["mfa_token"].as_str().unwrap().to_string()
+}
+
+/// The token of the first link `#<action>=<token>` in the newest captured email with one.
+pub fn mailed_token(mail: &[arevei_server::mail::SentMail], action: &str) -> String {
+    let marker = format!("#{action}=");
+    let body = &mail.iter().rev().find(|m| m.body.contains(&marker)).unwrap_or_else(|| panic!("no email with a {action} link")).body;
+    let rest = &body[body.find(&marker).unwrap() + marker.len()..];
+    rest.split(|c: char| c.is_whitespace()).next().unwrap().to_string()
 }
 
 /// Mirrors packages/client/src/flows.ts `signup` + TOTP confirmation.
@@ -166,6 +218,7 @@ pub async fn signup(app: &TestApp, email: &str, invite: Option<&str>, create_org
     let f = app.call("POST", "/auth/register/finish", None, Some(body)).await;
     assert_eq!(f.status, StatusCode::OK, "register/finish: {}", f.body);
     let secret = f.body["totp_secret"].as_str().unwrap().to_string();
+    let backup_codes = strings(&f.body["backup_codes"]);
     assert!(f.body["otpauth_uri"].as_str().unwrap().starts_with("otpauth://totp/"));
     let code = TotpConfig::new(&secret).unwrap().code_at(app.state.now() as u64).unwrap().code;
     let c = app
@@ -180,6 +233,7 @@ pub async fn signup(app: &TestApp, email: &str, invite: Option<&str>, create_org
         secret_key: sk,
         user_id,
         totp_secret: secret,
+        backup_codes,
         pinned: None,
         session: c.body.clone(),
     }
@@ -224,6 +278,7 @@ pub async fn login(app: &TestApp, u: &User) -> Result<User, Resp> {
         secret_key: u.secret_key.clone(),
         user_id: u.user_id.clone(),
         totp_secret: u.totp_secret.clone(),
+        backup_codes: u.backup_codes.clone(),
         pinned: u.pinned.clone(),
         session: m.body.clone(),
     })

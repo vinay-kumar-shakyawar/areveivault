@@ -34,6 +34,17 @@ pub async fn take(state: &AppState, kind: &str, token: &str) -> ApiResult<Option
     Ok(row.map(|r| r.0))
 }
 
+/// Read a token without consuming it or counting an attempt.
+pub async fn peek(state: &AppState, kind: &str, token: &str) -> ApiResult<Option<Value>> {
+    let row: Option<(Value,)> = sqlx::query_as("SELECT data FROM pending_tokens WHERE token_hash = $1 AND kind = $2 AND expires_at > $3")
+        .bind(hash_token(token))
+        .bind(kind)
+        .bind(state.now())
+        .fetch_optional(&state.db)
+        .await?;
+    Ok(row.map(|r| r.0))
+}
+
 /// Count one verification attempt against a token without consuming it.
 /// Returns `None` once `MAX_ATTEMPTS` is exhausted (the token is then deleted).
 pub async fn attempt(state: &AppState, kind: &str, token: &str) -> ApiResult<Option<Value>> {

@@ -1,11 +1,10 @@
-//! Registration (OPAQUE + mandatory TOTP) and login (OPAQUE → TOTP → session).
+//! Registration (OPAQUE + mandatory TOTP) and login (OPAQUE → TOTP or backup code → session).
 //!
 //! Nothing is persisted at `register/finish`: the account (and, for the founding
 //! user, the organization) is created only after the TOTP code is confirmed, so an
 //! abandoned signup leaves no half-created account behind.
 
-use arevei_core::encoding::{b64, unb64, Aad};
-use arevei_core::envelope;
+use arevei_core::encoding::{b64, unb64};
 use arevei_core::kdf::KdfParams;
 use arevei_core::keyset::EncryptedKeyset;
 use arevei_core::opaque::opaque_ke::{
@@ -15,7 +14,6 @@ use arevei_core::opaque::opaque_ke::{
 use arevei_core::opaque::Suite;
 use arevei_core::share::KeyGrant;
 use arevei_core::sign::MembershipCert;
-use arevei_core::totp::{self, Algorithm, TotpConfig};
 use axum::extract::State;
 use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, StatusCode};
@@ -27,32 +25,18 @@ use serde_json::{json, Value};
 use sha2::Sha256;
 use uuid::Uuid;
 
-use super::{bump_revision, normalize_email, org_keyring_ok, parse_uuid, store_grant, Body};
+use super::{bump_revision, normalize_email, org_keyring_ok, parse_uuid, recovery, store_grant, Body};
 use crate::audit::{self, Actor, Event};
 use crate::auth::{self as session, AuthUser, ReqMeta};
 use crate::error::{ApiResult, AppError};
+use crate::mfa::{self, issuer_config, Factor};
 use crate::notify::Notice;
 use crate::state::AppState;
-use crate::{ratelimit, tokens};
+use crate::{mail, ratelimit, tokens};
 
-const PROTOCOL_TTL: i64 = 300;
+pub(super) const PROTOCOL_TTL: i64 = 300;
 /// Registration waits for the user to scan a QR code, so it gets a bit longer.
-const PENDING_TTL: i64 = 600;
-
-fn mfa_aad(user_id: &str) -> Vec<u8> {
-    Aad::new("account-totp").str(user_id).bytes().to_vec()
-}
-
-fn issuer_config(secret: &str, email: &str) -> TotpConfig {
-    TotpConfig {
-        issuer: "Arevei Vault".into(),
-        account: email.into(),
-        secret: secret.into(),
-        algorithm: Algorithm::Sha1,
-        digits: 6,
-        period: 30,
-    }
-}
+pub(super) const PENDING_TTL: i64 = 600;
 
 // ------------------------------------------------------------------ prelogin
 
@@ -210,8 +194,11 @@ pub async fn register_finish(State(st): State<AppState>, Body(r): Body<RegisterF
         _ => return Err(AppError::bad_request("invalid signup token")),
     };
 
-    let secret = totp::generate_secret();
-    let secret_enc = envelope::seal(&st.keys.mfa, secret.as_bytes(), &mfa_aad(&user_id));
+    let (secret, secret_enc) = mfa::new_seed(&st, r.user_id);
+    // Shown with the Secret Key and printed on the Emergency Kit, so they exist before the
+    // authenticator is confirmed; they start working only once the account is created.
+    let backup_codes = mfa::new_backup_codes();
+    let backup_hashes: Vec<String> = mfa::backup_code_hashes(&st, r.user_id, &backup_codes).iter().map(|h| b64(h)).collect();
     let pending = json!({
         "mode": mode,
         "email": email,
@@ -223,12 +210,14 @@ pub async fn register_finish(State(st): State<AppState>, Body(r): Body<RegisterF
         "keyset": r.keyset,
         "org_bootstrap": bootstrap,
         "totp_enc": b64(&secret_enc),
+        "backup_hashes": backup_hashes,
     });
     let pending_token = tokens::create(&st, "pending", &pending, PENDING_TTL).await?;
     Ok(Json(json!({
         "pending_token": pending_token,
         "totp_secret": secret,
         "otpauth_uri": issuer_config(&secret, &email).to_uri(),
+        "backup_codes": backup_codes,
     })))
 }
 
@@ -246,8 +235,7 @@ pub async fn confirm_totp(State(st): State<AppState>, meta: ReqMeta, Body(r): Bo
     let user_id = parse_uuid(&user_id_s)?;
     let email = p["email"].as_str().unwrap_or_default().to_string();
     let secret_enc = unb64(p["totp_enc"].as_str().unwrap_or_default())?;
-    let secret = envelope::open(&st.keys.mfa, &secret_enc, &mfa_aad(&user_id_s)).map_err(|_| AppError::internal())?;
-    let secret = String::from_utf8(secret.to_vec()).map_err(|_| AppError::internal())?;
+    let secret = mfa::open_seed(&st, user_id, &secret_enc)?;
     let now = st.now();
     let Some(step) = issuer_config(&secret, &email).verify(&r.code, now as u64, 1) else {
         return Err(AppError::invalid_credentials());
@@ -332,6 +320,11 @@ pub async fn confirm_totp(State(st): State<AppState>, meta: ReqMeta, Body(r): Bo
         .bind(now)
         .execute(&mut *tx)
         .await?;
+    let backup_hashes: Vec<Vec<u8>> = p["backup_hashes"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|h| unb64(h.as_str()?).ok()).collect())
+        .unwrap_or_default();
+    mfa::store_backup_codes(&mut tx, user_id, &backup_hashes, now).await?;
     let rev = bump_revision(&mut tx, org_id).await?;
     sqlx::query(
         "INSERT INTO vaults (id, org_id, kind, owner_user_id, key_version, revision, created_at) VALUES ($1,$2,'personal',$1,1,$3,$4)",
@@ -352,8 +345,49 @@ pub async fn confirm_totp(State(st): State<AppState>, meta: ReqMeta, Body(r): Bo
     audit::record(&mut tx, &st, &actor, Event::new("account_created", "user", user_id)).await?;
     tx.commit().await?;
     st.publish(org_id, rev);
+    signup_emails(&st, &email, mode);
 
-    finish_login(&st, user_id, &r.device_name, &meta, false, false).await
+    finish_login(&st, user_id, &r.device_name, &meta, false, false, None).await
+}
+
+/// A welcome email to the new account holder, and a note to staff (`SIGNUP_NOTIFY_TO`/`_CC`).
+/// Both are sent in the background: a mail failure never fails the signup.
+fn signup_emails(st: &AppState, email: &str, mode: &str) {
+    let origin = &st.cfg.public_origin;
+    mail::send_to_user(
+        st,
+        email,
+        "Welcome to Arevei Vault",
+        &[
+            "Welcome to Arevei Vault. Your account is ready.",
+            "",
+            "Three things keep your vault safe, and only you have them:",
+            "- your master password, which we never see and cannot reset,",
+            "- your Emergency Kit with the Secret Key and backup codes: print it or store it offline,",
+            "- the authenticator app you set up for two-step verification.",
+            "",
+            "Good next steps:",
+            "- Create a recovery code under Settings > Account recovery, so a forgotten master password can be replaced. Keep it apart from the Emergency Kit.",
+            "- Import your passwords from your browser or another password manager.",
+            "- Install the browser extension to fill and save logins.",
+            "",
+            &format!("Sign in: {origin}/signin"),
+            &format!("Help Center: {origin}/help"),
+            "",
+            "We will never ask for your master password or Secret Key, by email or any other way.",
+        ],
+    );
+    let kind = match mode {
+        "invite" => "Joined an existing organization by invitation (awaiting approval by its administrator)",
+        _ => "Created a new organization",
+    };
+    mail::send_to_staff(
+        st,
+        &st.cfg.signup_notify_to,
+        &st.cfg.signup_notify_cc,
+        &format!("New Arevei Vault sign-up: {email}"),
+        &["A new account was created on Arevei Vault.", "", &format!("Email:  {email}"), &format!("Type:   {kind}")],
+    );
 }
 
 // ------------------------------------------------------------------ login
@@ -422,7 +456,12 @@ pub async fn login_finish(State(st): State<AppState>, meta: ReqMeta, Body(r): Bo
         (true, Some(uid)) => {
             ratelimit::account_reset(&st, &email).await?;
             let mfa_token = tokens::create(&st, "mfa", &json!({ "user_id": uid, "email": email }), PROTOCOL_TTL).await?;
-            Ok(Json(json!({ "mfa_token": mfa_token, "methods": ["totp"] })))
+            let mut body = json!({ "mfa_token": mfa_token, "methods": ["totp", "backup_code"] });
+            // A confirmed reset of two-step verification: still waiting, or ready to finish now.
+            if let Some(reset) = recovery::mfa_reset_state(&st, uid).await? {
+                body["mfa_reset"] = reset;
+            }
+            Ok(Json(body))
         }
         _ => {
             if let Some(uid) = user_id {
@@ -448,40 +487,44 @@ pub async fn mfa_verify(State(st): State<AppState>, meta: ReqMeta, Body(r): Body
     let data = tokens::attempt(&st, "mfa", &r.mfa_token).await?.ok_or_else(AppError::invalid_credentials)?;
     let user_id = parse_uuid(data["user_id"].as_str().unwrap_or_default())?;
     let email = data["email"].as_str().unwrap_or_default().to_string();
-    let (secret_enc, last_step): (Vec<u8>, i64) = sqlx::query_as("SELECT secret_enc, last_used_step FROM mfa_totp WHERE user_id = $1")
-        .bind(user_id)
-        .fetch_one(&st.db)
-        .await?;
-    let secret = envelope::open(&st.keys.mfa, &secret_enc, &mfa_aad(&user_id.to_string())).map_err(|_| AppError::internal())?;
-    let secret = String::from_utf8(secret.to_vec()).map_err(|_| AppError::internal())?;
-    let step = issuer_config(&secret, &email).verify(&r.code, st.now() as u64, 1).map(|s| s as i64);
-    // Replay protection: each time step may be used once, and never an older one.
-    let accepted = match step {
-        Some(s) if s > last_step => sqlx::query("UPDATE mfa_totp SET last_used_step = $2 WHERE user_id = $1 AND last_used_step < $2")
-            .bind(user_id)
-            .bind(s)
-            .execute(&st.db)
-            .await?
-            .rows_affected()
-            == 1,
-        _ => false,
-    };
-    if !accepted {
+    let Some(factor) = mfa::verify(&st, user_id, &email, &r.code).await? else {
         ratelimit::account_fail(&st, &email).await?;
         audit_auth_event(&st, user_id, "mfa_failed", &meta).await?;
         return Err(AppError::invalid_credentials());
-    }
+    };
     tokens::delete(&st, &r.mfa_token).await?;
     ratelimit::account_reset(&st, &email).await?;
+    // Client-supplied and quoted in an email, so one line only.
+    let device: String = r.device_name.chars().filter(|c| !c.is_control()).take(100).collect();
+    match factor {
+        // The authenticator is not lost after all: a waiting reset of it is dropped.
+        Factor::Totp => recovery::drop_mfa_reset(&st, user_id, &email, &meta, "the authenticator code was used to sign in").await?,
+        Factor::BackupCode => {
+            audit_auth_event(&st, user_id, "mfa_backup_code_used", &meta).await?;
+            let left = mfa::backup_codes_remaining(&st, user_id).await?;
+            mail::send_to_user(
+                &st,
+                &email,
+                "A backup code was used to sign in to Arevei Vault",
+                &[
+                    &format!("A backup code was just used to sign in to your vault from \"{device}\"."),
+                    &format!("Backup codes left: {left}."),
+                    "",
+                    "If you no longer have your authenticator app, open Settings in the vault and set up a new one.",
+                    "If this was not you, someone knows your master password and Secret Key. Sign in and create new backup codes, then write to us.",
+                ],
+            );
+        }
+    }
     st.notifier.notify(
         &email,
         Notice::NewDeviceLogin,
-        &format!("new sign-in from device \"{}\" ({})", r.device_name.chars().take(100).collect::<String>(), meta.ip.as_deref().unwrap_or("unknown IP")),
+        &format!("new sign-in from device \"{device}\" ({})", meta.ip.as_deref().unwrap_or("unknown IP")),
     );
-    finish_login(&st, user_id, &r.device_name, &meta, true, r.persistent).await
+    finish_login(&st, user_id, &r.device_name, &meta, true, r.persistent, None).await
 }
 
-async fn audit_auth_event(st: &AppState, user_id: Uuid, event: &str, meta: &ReqMeta) -> ApiResult<()> {
+pub(super) async fn audit_auth_event(st: &AppState, user_id: Uuid, event: &str, meta: &ReqMeta) -> ApiResult<()> {
     let org: Option<(Uuid,)> = sqlx::query_as("SELECT org_id FROM users WHERE id = $1").bind(user_id).fetch_optional(&st.db).await?;
     if let Some((org_id,)) = org {
         let mut tx = st.org_tx(org_id).await?;
@@ -492,7 +535,16 @@ async fn audit_auth_event(st: &AppState, user_id: Uuid, event: &str, meta: &ReqM
     Ok(())
 }
 
-async fn finish_login(st: &AppState, user_id: Uuid, device_name: &str, meta: &ReqMeta, log: bool, persistent: bool) -> ApiResult<Response> {
+/// Opens a session and answers with it. `extra` fields are added to the response body.
+pub(super) async fn finish_login(
+    st: &AppState,
+    user_id: Uuid,
+    device_name: &str,
+    meta: &ReqMeta,
+    log: bool,
+    persistent: bool,
+    extra: Option<Value>,
+) -> ApiResult<Response> {
     let (token, _) = session::create_session(st, user_id, device_name, meta.ip.as_deref(), persistent).await?;
     let user = session::load_session(st, &token).await?;
     if log {
@@ -502,6 +554,11 @@ async fn finish_login(st: &AppState, user_id: Uuid, device_name: &str, meta: &Re
     }
     let mut body = user.session_json();
     body["session_token"] = json!(token);
+    if let Some(Value::Object(extra)) = extra {
+        for (k, v) in extra {
+            body[k] = v;
+        }
+    }
     let mut headers = HeaderMap::new();
     headers.insert(SET_COOKIE, session::set_cookie(&token));
     Ok((StatusCode::OK, headers, Json(body)).into_response())

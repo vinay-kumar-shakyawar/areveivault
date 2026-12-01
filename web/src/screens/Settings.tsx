@@ -6,6 +6,7 @@ import { buildEmergencyKit, downloadBytes } from "../lib/emergencyKit";
 import { secretKeyStore } from "../lib/secretKeyStore";
 import { settings } from "../lib/settings";
 import { toast } from "../lib/toast";
+import { AccountRecoverySection } from "./AccountRecovery";
 
 export function SettingsScreen() {
   const s = useSyncExternalStore(settings.subscribe, settings.get);
@@ -90,6 +91,8 @@ export function SettingsScreen() {
           </Button>
         </Row>
       </section>
+
+      <AccountRecoverySection />
 
       <section className="av-card">
         <h3 className="border-b border-line px-4 py-3 text-[14px] font-semibold">Appearance</h3>

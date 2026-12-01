@@ -183,8 +183,8 @@ function SignIn({ state, onDone, onServerChanged }: { state: State; onDone: () =
         </>
       ) : (
         <label>
-          6-digit code from your authenticator
-          <input className="input mono" inputMode="numeric" autoComplete="one-time-code" required value={code} onChange={(e) => setCode(e.target.value)} autoFocus />
+          6-digit code from your authenticator, or a backup code
+          <input className="input mono" autoComplete="one-time-code" required value={code} onChange={(e) => setCode(e.target.value)} autoFocus />
         </label>
       )}
       {error && (

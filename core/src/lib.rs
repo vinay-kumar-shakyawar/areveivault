@@ -19,6 +19,7 @@ pub mod matching;
 pub mod opaque;
 pub mod padding;
 pub mod qr;
+pub mod recovery;
 pub mod secret_key;
 pub mod security;
 pub mod share;

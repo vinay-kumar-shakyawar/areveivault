@@ -9,12 +9,17 @@ import {
   SyncManager,
   completeLogin,
   createEngine,
+  createRecoveryCode as createRecoveryCodeFlow,
   loginPassword,
   nowSecs,
+  recoverFinish,
+  recoverStart,
   signup as signupFlow,
   unlockLocal,
+  type AccountSecurity,
   type Engine,
   type Item,
+  type RecoveryPending,
   type Session,
   type SignupInput,
   type SignupPending,
@@ -45,6 +50,8 @@ export interface AppState {
   version: number;
   prefs: Prefs;
   warnings: string[];
+  /** Backup codes left, recovery code, a waiting reset of two-step verification. Loaded after unlock. */
+  security: AccountSecurity | null;
 }
 
 export class ConflictError extends Error {
@@ -85,7 +92,7 @@ export const clipboard = new ClipboardManager(browserClipboardDeps());
 export const audit = new AuditQueue(() => (state.phase === "unlocked" ? api : null));
 
 // ---------------- store ----------------
-let state: AppState = { phase: "boot", session: null, sync: null, version: 0, prefs: { favorites: [] }, warnings: [] };
+let state: AppState = { phase: "boot", session: null, sync: null, version: 0, prefs: { favorites: [] }, warnings: [], security: null };
 const listeners = new Set<() => void>();
 function set(patch: Partial<AppState>) {
   state = { ...state, ...patch };
@@ -140,6 +147,7 @@ async function afterUnlock(session: Session): Promise<void> {
     toast.error(e instanceof Error ? e.message : "Sync failed");
   }
   await loadPrefs();
+  void refreshSecurity();
   sync.startEvents("/api/v1/events");
   stopAutoLock?.();
   stopAutoLock = startAutoLock({ minutes: () => settings.get().autoLockMinutes, onLock: () => lock() });
@@ -161,9 +169,15 @@ export async function loginStart(email: string, password: string, secretKey: str
   return loginPassword(engine, api, email, password, secretKey);
 }
 
+/** `code` is the authenticator's 6-digit code or a backup code. */
 export async function loginMfa(mfaToken: string, code: string, email: string, secretKey: string): Promise<void> {
   const res = await api.verifyMfa({ mfa_token: mfaToken, code: code.replace(/\s/g, ""), device_name: deviceName() });
-  const { session_token: _t, ...session } = res;
+  await enterVault(res, email, secretKey);
+}
+
+/** The server opened a session: unlock with the keys derived during the password step. */
+export async function enterVault(res: Session & { session_token?: string; backup_codes?: string[] }, email: string, secretKey: string): Promise<void> {
+  const { session_token: _t, backup_codes: _b, ...session } = res;
   await completeLogin(engine, api);
   await cacheAccount(session);
   if (settings.get().rememberSecretKey) await secretKeyStore.save(email.trim().toLowerCase(), secretKey);
@@ -202,6 +216,57 @@ export async function reauth(password: string): Promise<string> {
     throw new Error("Incorrect master password.");
   }
   return secretKey;
+}
+
+// ---------------- account recovery ----------------
+export async function refreshSecurity(): Promise<AccountSecurity | null> {
+  try {
+    const security = await api.accountSecurity();
+    set({ security });
+    return security;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Prove the master password to the server again, for a change that a stolen session alone must
+ * not be able to make. Runs the password step of sign-in; the token it yields is the proof.
+ */
+export async function passwordProof(password: string, secretKeyInput?: string): Promise<string> {
+  const session = state.session!;
+  const secretKey = secretKeyInput?.trim() || (await secretKeyStore.load(session.email));
+  if (!secretKey) throw new Error("Enter your Secret Key.");
+  const step = await loginPassword(engine, api, session.email, password, secretKey);
+  // The password step left freshly derived keys in the engine; unlocking again consumes them.
+  const account = await accountStore.get();
+  if (account) await engine.call("unlock", { keyset: account.keyset }).catch(() => undefined);
+  return step.mfaToken;
+}
+
+export async function hasRememberedSecretKey(): Promise<boolean> {
+  return state.session ? !!(await secretKeyStore.load(state.session.email)) : false;
+}
+
+/** Create or replace the recovery code. Returns the code, which is shown once and stored nowhere. */
+export async function newRecoveryCode(proof: string): Promise<string> {
+  const code = await createRecoveryCodeFlow(engine, api, proof);
+  void refreshSecurity();
+  return code;
+}
+
+export function recoveryStart(input: { token: string; recoveryCode: string; code: string; password: string }): Promise<RecoveryPending> {
+  return recoverStart(engine, api, input);
+}
+
+/** The new Secret Key is saved: replace the server's copy of the keyset and open the vault. */
+export async function recoveryFinish(pending: RecoveryPending): Promise<void> {
+  const res = await recoverFinish(api, pending, deviceName());
+  const { session_token: _t, ...session } = res;
+  await cacheAccount(session);
+  if (settings.get().rememberSecretKey) await secretKeyStore.save(session.email, pending.secretKey);
+  else await secretKeyStore.clear();
+  await afterUnlock(session);
 }
 
 /** Lock: kill the crypto worker (all keys gone), drop state, reload to purge the JS heap. */

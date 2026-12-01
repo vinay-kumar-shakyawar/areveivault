@@ -18,11 +18,11 @@ The source of truth for `/server`, `/web`, and `/extension`. The machine-readabl
 |---|---|---|
 | `POST /auth/prelogin` | `{email}` | `{salt, kdf:{m_kib,t,p}}`. Unknown emails get deterministic fake values. |
 | `POST /auth/register/start` | `{email, invite_token?, registration_request}` | `{registration_response, signup_token}`. With no `invite_token`, this succeeds only when the server has zero orgs (bootstrap), or for a self-signup org when `ALLOW_SIGNUP=true`. |
-| `POST /auth/register/finish` | `{signup_token, user_id, registration_upload, keyset, org_bootstrap?}` | `{pending_token, totp_secret, otpauth_uri}`. The user exists but is inactive until MFA is confirmed. |
+| `POST /auth/register/finish` | `{signup_token, user_id, registration_upload, keyset, org_bootstrap?}` | `{pending_token, totp_secret, otpauth_uri, backup_codes:[10]}`. The user exists but is inactive until MFA is confirmed; the backup codes start working then. |
 | `POST /auth/mfa/totp/confirm` | `{pending_token, code, device_name}` | Sets the session cookie. Returns `Session` and `session_token`. |
 | `POST /auth/login/start` | `{email, credential_request}` | `{credential_response, login_token}` |
-| `POST /auth/login/finish` | `{login_token, credential_finalization}` | `{mfa_token, methods:["totp"]}`, or `401` |
-| `POST /auth/mfa/verify` | `{mfa_token, code, device_name, persistent?}` | Sets the session cookie. Returns `Session` and `session_token`. `persistent: true` (browser extension) gives a session with no idle or absolute timeout. |
+| `POST /auth/login/finish` | `{login_token, credential_finalization}` | `{mfa_token, methods:["totp","backup_code"], mfa_reset?}`, or `401`. `mfa_reset` is present while a reset of two-step verification is waiting or ready (see Account recovery). |
+| `POST /auth/mfa/verify` | `{mfa_token, code, device_name, persistent?}` | Sets the session cookie. Returns `Session` and `session_token`. `code` is the authenticator's 6-digit code or an unused backup code (`xxxxx-xxxxx`; case, dashes and spaces are ignored). `persistent: true` (browser extension) gives a session with no idle or absolute timeout. |
 | `POST /auth/logout` | — | `204` |
 | `GET /auth/session` | — | `Session`, or `401` |
 
@@ -30,7 +30,45 @@ The source of truth for `/server`, `/web`, and `/extension`. The machine-readabl
 
 `org_bootstrap` (first user only) = `{org_id, org_sign_pk, org_secrets, grants:[KeyGrant], cert}`.
 
-**Rate limits:** login and prelogin allow 10 per minute per IP and 5 failures per account before exponential backoff. MFA allows 5 attempts per token.
+**Rate limits:** login and prelogin allow 10 per minute per IP and 5 failures per account before exponential backoff. MFA allows 5 attempts per token. A wrong backup code counts like a wrong 6-digit code.
+
+## Account recovery
+
+See architecture §9. Emailed links open `PUBLIC_ORIGIN/signin#<action>=<token>`; the token is in the fragment and reaches the server only in a request body.
+
+**Lost authenticator.** The web app offers this from the code step of sign-in.
+
+| Method & path | Body | Response |
+|---|---|---|
+| `POST /auth/mfa/reset/request` | `{mfa_token}` (from `login/finish`, not consumed) | `MfaReset`. Emails a confirmation link (`#mfa-reset-confirm=`), valid 24 hours; a repeat within 10 minutes sends nothing. `400` when the server has no SMTP. |
+| `POST /auth/mfa/reset/confirm` | `{token}` | `{status:"pending", effective_at}`. Starts the 7-day wait and emails a cancel link (`#mfa-reset-cancel=`). A reminder is emailed one day before `effective_at`. |
+| `POST /auth/mfa/reset/cancel` | `{token}` | `204`. Needs no session. |
+| `POST /auth/mfa/reset/start` | `{mfa_token}` | `{enroll_token, totp_secret, otpauth_uri}`, or `403` unless the reset is `ready`. |
+| `POST /auth/mfa/reset/finish` | `{enroll_token, code, device_name, persistent?}` | Replaces the authenticator and the backup codes, sets the session cookie. Returns `Session`, `session_token` and `backup_codes`. A wrong code is `400`. |
+
+`MfaReset = {status, confirmed_at?, effective_at?}` with `status` one of `email_sent | pending | ready`. A reset is dropped when it is cancelled, when the account signs in with its authenticator code, when the authenticator is changed from a signed-in device, when the email link is not opened within 24 hours, or 7 days after it became ready.
+
+**Forgotten master password.** Works only for an account that created a recovery code.
+
+| Method & path | Body | Response |
+|---|---|---|
+| `POST /auth/recovery/request` | `{email}` | Always `204`. If the account has a recovery code, emails a link (`#recover=`), valid 1 hour. One email per account per 5 minutes. |
+| `POST /auth/recovery/start` | `{token, auth, code, registration_request}` | `{recovery_token, email, keyset, wrapped_ask, registration_response}`, or `401` when the recovery code's `auth` value or the second factor (`code`: authenticator or backup code) is wrong. The link allows 5 attempts. `registration_request` is the OPAQUE request for the new master password and new Secret Key. |
+| `POST /auth/recovery/finish` | `{recovery_token, registration_upload, keyset, device_name}` | Stores the new OPAQUE record and the re-wrapped keyset (same `user_id` and `public_keys`, else `400`), deletes the recovery code, signs out every device, sets the session cookie. Returns `Session` and `session_token`. `recovery_token` lives 15 minutes. |
+
+**Signed in.** `proof` is a fresh `mfa_token`: the client runs `login/start` + `login/finish` again to prove the master password, and the token is consumed. A missing or foreign proof is `403`.
+
+| Method & path | Body | Response |
+|---|---|---|
+| `GET /account/security` | — | `{email_enabled, authenticator_since, backup_codes:{remaining,total}, recovery_code:{created_at}\|null, mfa_reset:MfaReset\|null}` |
+| `POST /account/mfa/backup-codes` | `{proof}` | `{backup_codes:[10]}`. The previous set stops working. |
+| `POST /account/mfa/totp/start` | `{proof}` | `{enroll_token, totp_secret, otpauth_uri}` |
+| `POST /account/mfa/totp/confirm` | `{enroll_token, code}` | `{backup_codes:[10]}`. Replaces the authenticator and the backup codes. A wrong code is `400`. |
+| `DELETE /account/mfa/reset` | — | `204`. Cancels a waiting reset. |
+| `PUT /account/recovery-code` | `{proof, auth, wrapped_ask}` | `204`. `auth` is 32 bytes derived from the code (the server stores its SHA-256); `wrapped_ask` is the ASK under the code's wrapping key. Replaces an earlier code. |
+| `DELETE /account/recovery-code` | — | `204` |
+
+Each of these changes is written to the audit log and emailed to the account holder.
 
 ## Contact (public)
 

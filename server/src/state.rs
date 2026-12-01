@@ -15,6 +15,7 @@ use zeroize::Zeroizing;
 
 use crate::config::Config;
 use crate::error::ApiResult;
+use crate::mail::SentMail;
 use crate::notify::Notifier;
 
 pub type Tx = sqlx::Transaction<'static, sqlx::Postgres>;
@@ -27,6 +28,10 @@ pub struct ServerKeys {
     pub opaque: SymKey,
     /// HMAC key for deterministic fake prelogin salts.
     pub fake_salt: Zeroizing<[u8; 32]>,
+    /// HMAC key for two-step backup codes: a copy of the database alone can't be searched for them.
+    pub backup_codes: Zeroizing<[u8; 32]>,
+    /// HMAC key for emailed links that are derived, not stored (cancelling a reset).
+    pub links: Zeroizing<[u8; 32]>,
     /// Ed25519 key signing audit checkpoints.
     pub audit_sk: Zeroizing<[u8; 32]>,
     pub audit_pk: [u8; 32],
@@ -45,6 +50,8 @@ impl ServerKeys {
             mfa: SymKey::from_bytes(*expand("mfa-at-rest")),
             opaque: SymKey::from_bytes(*expand("opaque-setup")),
             fake_salt: expand("fake-prelogin-salt"),
+            backup_codes: expand("mfa-backup-codes"),
+            links: expand("email-links"),
             audit_pk: arevei_core::sign::verifying_key(&audit_sk),
             audit_sk,
         }
@@ -60,6 +67,8 @@ pub struct Inner {
     pub notifier: Arc<dyn Notifier>,
     events: Mutex<HashMap<Uuid, broadcast::Sender<i64>>>,
     clock_offset: AtomicI64,
+    /// Test hook: when set, account emails are kept here instead of being sent.
+    mail_capture: Mutex<Option<Vec<SentMail>>>,
 }
 
 #[derive(Clone)]
@@ -90,6 +99,7 @@ impl AppState {
             notifier,
             events: Mutex::new(HashMap::new()),
             clock_offset: AtomicI64::new(0),
+            mail_capture: Mutex::new(None),
         }))
     }
 
@@ -100,6 +110,32 @@ impl AppState {
     /// Test hook: move the server clock forward (TOTP steps, expiry).
     pub fn advance_clock(&self, secs: i64) {
         self.clock_offset.fetch_add(secs, Ordering::Relaxed);
+    }
+
+    /// Test hook: keep account emails in memory (and report email as available) instead of sending.
+    pub fn capture_mail(&self) {
+        self.mail_capture.lock().unwrap().get_or_insert_with(Vec::new);
+    }
+
+    /// Test hook: the emails captured since the last call.
+    pub fn take_mail(&self) -> Vec<SentMail> {
+        self.mail_capture.lock().unwrap().as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    /// `true` when the email was captured by the test hook.
+    pub(crate) fn captured(&self, mail: SentMail) -> bool {
+        match self.mail_capture.lock().unwrap().as_mut() {
+            Some(box_) => {
+                box_.push(mail);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Whether this server can email account holders (recovery links, security notices).
+    pub fn can_email(&self) -> bool {
+        self.cfg.smtp.is_some() || self.mail_capture.lock().unwrap().is_some()
     }
 
     /// Transaction scoped to one organization: RLS only exposes that org's rows.
