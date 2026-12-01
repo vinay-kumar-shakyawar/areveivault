@@ -1,0 +1,102 @@
+        <p class="section-lede">Arevei Vault is a password manager built so that we cannot read what you store in it. This policy explains what we do collect, what we can never see, who helps us run the service, and the rights you have.</p>
+
+        <div class="docs-note">
+          <p><strong>The short version.</strong> Everything inside your vault is encrypted on your device before it reaches us. We hold your email address and some sign-in and device details so the service can work. We do not sell personal data, and no analytics or advertising code runs inside the vault.</p>
+        </div>
+
+        <h2 id="who">Who we are</h2>
+        <p>Arevei Vault is provided by {{COMPANY}} ("Arevei", "we", "us"). For the hosted service at <a href="{{APP_URL}}/signin">vault.arevei.com</a> we decide how your account data is used, which makes us the data controller under the GDPR and the Data Fiduciary under India's Digital Personal Data Protection Act, 2023 (DPDP Act).</p>
+        {{COMPANY_DETAILS}}
+        <p>If we run a self-hosted Arevei Vault for your company, your company decides how that instance is used and we act on its instructions.</p>
+
+        <h2 id="cannot-see">What we can't see</h2>
+        <p>Your vault is encrypted on your device with keys that come from your master password and your Secret Key. Neither of them is ever sent to us. This means we cannot read, and cannot hand to anyone else in readable form:</p>
+        <ul>
+          <li>item names, usernames, passwords, website addresses and notes</li>
+          <li>two-factor secrets and recovery codes you store</li>
+          <li>API keys, SSH keys and server or database credentials</li>
+          <li>the contents and file names of attachments</li>
+          <li>the names of your projects and tags</li>
+          <li>your master password and your Secret Key</li>
+        </ul>
+        <p>Because we never hold these, we also cannot reset your master password or recover a vault for you. If you create a recovery code, it stays with you: we store only a check value for it and a copy of your account key that the code alone can open. Our <a href="security.html">Security page</a> explains the design.</p>
+
+        <h2 id="collect">What we collect</h2>
+        <table class="docs-table">
+          <thead><tr><th>Data</th><th>Why we need it</th></tr></thead>
+          <tbody>
+            <tr><td>Email address</td><td>To identify your account, sign you in, send you a welcome email when you sign up, recovery links you ask for and security notices about your account (for example when two-step verification is changed), and contact you about the service when we need to.</td></tr>
+            <tr><td>Sign-in records</td><td>Verification data for your password and two-step sign-in. It lets us check that you know your password without ever receiving it.</td></tr>
+            <tr><td>Encrypted vault data</td><td>The scrambled contents of your vault and your encrypted keys, stored so your devices can sync. We cannot read it.</td></tr>
+            <tr><td>Devices and sessions</td><td>The name of each device or browser you sign in from, its IP address, and when it was first and last used. You can see and sign out devices in Settings.</td></tr>
+            <tr><td>Activity log</td><td>Security events such as sign-ins and when an item is viewed, copied, changed or exported, with the time, IP address and browser type. It records which item by an internal ID, never its name or contents.</td></tr>
+            <tr><td>Server logs</td><td>Like any web service, our servers and hosting providers log requests: the time, IP address and the page or API address requested. These logs are used to keep the service running and to investigate abuse, and are kept for a short period.</td></tr>
+            <tr><td>Team details</td><td>If you share projects: who is a member, their role, and invitations sent by email address.</td></tr>
+            <tr><td>Self-host requests</td><td>The name, work email, company, team size and message you type into the self-hosting form, so we can reply.</td></tr>
+            <tr><td>Support messages</td><td>What you send us when you email support.</td></tr>
+          </tbody>
+        </table>
+        <p>We do not collect payment details for the free hosted plan. If we add paid plans, billing details will be handled by a payment provider and this policy will be updated first.</p>
+
+        <h2 id="public-pages">Our public pages, cookies and analytics</h2>
+        <p>Our landing page and Help Center are separate from the vault. On those public pages:</p>
+        <ul>
+          <li><strong>Google Analytics</strong>, loaded through Google Tag Manager, measures visits, such as which pages are viewed and which site a visitor came from. It sets analytics cookies only if you press Accept on the cookie banner. Until then, and if you decline, it sends Google basic visit signals without cookies.</li>
+          <li><strong>X (Twitter) conversion tracking</strong> runs only if you press Accept on the same banner. It tells us whether one of our ads led to a sign-up. If you decline, nothing is requested from X. You can change your choice any time with "Cookie settings" at the foot of the landing page.</li>
+          <li><strong>The launch film</strong> is hosted by Cloudinary. It is requested only when you press play.</li>
+        </ul>
+        <p>Our own cookies are: the sign-in cookie described below, <code>av_marketing</code>, which remembers your answer to the cookie banner for six months, and <code>av_twclid</code>, which is set only if you accept marketing cookies after arriving from an X ad and is kept for 30 days.</p>
+        <p>Inside the vault we use one essential cookie, <code>__Host-av_session</code>, that keeps you signed in. No analytics or advertising code runs inside the vault or the browser extension. If you accepted X conversion tracking, a single sign-up event is reported from an isolated page that has no access to your vault.</p>
+        <p>These company and legal pages load no analytics or advertising code.</p>
+
+        <h2 id="breach-check">The optional breach check</h2>
+        <p>The security check-up can check your passwords against known data breaches using the Have I Been Pwned service. It is off until you turn it on. When it runs, your device sends only the first five characters of a scrambled fingerprint of each password, never the password itself, and the comparison is finished on your device.</p>
+
+        <h2 id="use">How we use data, and our legal bases</h2>
+        <ul>
+          <li><strong>To provide the service you signed up for</strong>: creating your account, syncing your vault and signing you in.</li>
+          <li><strong>To keep the service secure</strong>: rate limiting, detecting abuse, device lists and the activity log. This is our legitimate interest and yours.</li>
+          <li><strong>To write to you about the service</strong>: security notices, important changes and replies to your requests.</li>
+          <li><strong>To understand how our public pages perform</strong>: analytics, and ad measurement where you have consented.</li>
+          <li><strong>To meet legal obligations</strong> that apply to us.</li>
+        </ul>
+        <p>Under the DPDP Act we process your personal data on the basis of your consent when you create an account, and for the legitimate uses the Act allows.</p>
+
+        <h2 id="share">Who we share data with</h2>
+        <p>We do not sell personal data. We share it only with the service providers that run parts of Arevei Vault for us, listed with their roles and regions on the <a href="subprocessors.html">Sub-processors</a> page, and with authorities when the law requires it. Anything from your vault that we could be made to hand over is encrypted data we cannot read.</p>
+
+        <h2 id="where">Where data is stored</h2>
+        <p>The vault's database and application servers are in Singapore. Some providers, for example for web delivery and email, process data in other countries including the United States. Where personal data leaves your country we rely on the safeguards the law requires, such as standard contractual clauses.</p>
+
+        <h2 id="retention">How long we keep it</h2>
+        <ul>
+          <li><strong>Account and vault data</strong>: for as long as your account exists. When you ask us to delete your account we delete it, together with your encrypted vault, within 30 days.</li>
+          <li><strong>Items you delete</strong>: they go to Trash first, and are gone for good once removed from Trash.</li>
+          <li><strong>Activity log</strong>: kept for the life of the account or team, because it is the security record.</li>
+          <li><strong>Self-host requests and support emails</strong>: up to 24 months after our last contact with you.</li>
+        </ul>
+
+        <h2 id="rights">Your rights</h2>
+        <p>Depending on where you live, you have the right to:</p>
+        <ul>
+          <li>see the personal data we hold about you and get a copy</li>
+          <li>have it corrected or deleted</li>
+          <li>object to or restrict how we use it</li>
+          <li>withdraw consent, for example for marketing cookies</li>
+          <li>take your data elsewhere: you can export your vault yourself at any time, as an encrypted backup or a CSV file</li>
+          <li>under the DPDP Act, nominate someone to exercise your rights if you die or lose capacity</li>
+        </ul>
+        <p>To use any of these, email {{PRIVACY_EMAIL}} from the address on your account. We reply within 30 days. To delete an account we will ask you to confirm from that address.</p>
+        <p>If you are unhappy with our answer you can complain to your local data protection authority, or in India to the Data Protection Board of India.</p>
+
+        <h2 id="grievance">Grievance Officer</h2>
+        <p>{{GRIEVANCE}} We acknowledge complaints within 48 hours and aim to resolve them within 30 days.</p>
+
+        <h2 id="children">Children</h2>
+        <p>Arevei Vault is made for founders and their teams. It is not directed at anyone under 18, and we do not knowingly collect their data.</p>
+
+        <h2 id="changes">Changes to this policy</h2>
+        <p>If we change this policy in a way that matters, we will email account holders before the change takes effect and update the date at the top of this page.</p>
+
+        <h2 id="contact">Contact</h2>
+        <p>Privacy questions and requests: {{PRIVACY_EMAIL}}. Everything else: {{SUPPORT_EMAIL}}.</p>

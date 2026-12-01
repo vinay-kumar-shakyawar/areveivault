@@ -1,0 +1,37 @@
+        <p class="section-lede">These are the companies that process data on our behalf to run Arevei Vault. None of them can read what is in your vault: it is encrypted on your device before it reaches any of them.</p>
+
+        <h2 id="service">Running the vault</h2>
+        <table class="docs-table">
+          <thead><tr><th>Provider</th><th>What it does</th><th>Data involved</th><th>Region</th></tr></thead>
+          <tbody>
+            <tr><td>Vercel</td><td>Serves the web app and public pages, and forwards requests to our API</td><td>IP address, request details, encrypted traffic in transit</td><td>Global network</td></tr>
+            <tr><td>Render</td><td>Runs the API server, its cache and attachment storage</td><td>Account data, encrypted vault data and encrypted attachments</td><td>Singapore</td></tr>
+            <tr><td>Neon</td><td>Hosts the database</td><td>Account data and encrypted vault data</td><td>Singapore</td></tr>
+            <tr><td>Resend</td><td>Delivers the emails we send</td><td>Email address and the content of the email</td><td>United States</td></tr>
+          </tbody>
+        </table>
+
+        <h2 id="public-pages">On our public pages only</h2>
+        <p>These run on the landing page and Help Center. They are never loaded inside the vault.</p>
+        <table class="docs-table">
+          <thead><tr><th>Provider</th><th>What it does</th><th>Data involved</th><th>Region</th></tr></thead>
+          <tbody>
+            <tr><td>Google (Tag Manager and Analytics)</td><td>Measures visits to our public pages</td><td>IP address, pages viewed, browser details. Analytics cookies only if you accept them.</td><td>Global</td></tr>
+            <tr><td>X Corp. (conversion tracking)</td><td>Tells us whether an ad led to a sign-up. Only if you accept marketing cookies.</td><td>IP address, browser details, ad click identifier</td><td>United States</td></tr>
+            <tr><td>Cloudinary</td><td>Hosts the launch film. Requested only when you press play.</td><td>IP address, browser details</td><td>Global network</td></tr>
+          </tbody>
+        </table>
+
+        <h2 id="optional">Optional services you turn on</h2>
+        <table class="docs-table">
+          <thead><tr><th>Service</th><th>What it does</th><th>Data involved</th></tr></thead>
+          <tbody>
+            <tr><td>Have I Been Pwned</td><td>The breach check in the security check-up. Off until you turn it on.</td><td>The first five characters of a scrambled fingerprint of each password, sent from your device. Never the password.</td></tr>
+          </tbody>
+        </table>
+
+        <h2 id="payments">Payments</h2>
+        <p>The hosted plan is free and we do not use a payment provider. If that changes, the provider will be added here before it is used.</p>
+
+        <h2 id="changes">Changes to this list</h2>
+        <p>We update this page before a new provider starts processing data. If you need notice of changes for a self-hosted or business agreement, write to {{PRIVACY_EMAIL}}.</p>

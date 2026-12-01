@@ -19,3 +19,7 @@ APP_URL=/ ASSET_BASE=/welcome/ GTM_ID=GTM-PL2X5WDJ X_PIXEL_ID=p3nyd X_SIGNUP_EVE
 mkdir -p web/dist/welcome
 cp -r landing/dist/. web/dist/welcome/
 rm -f web/dist/welcome/_headers
+# security.txt has to be at the site root (RFC 9116), not under /welcome.
+mkdir -p web/dist/.well-known
+mv web/dist/welcome/.well-known/security.txt web/dist/.well-known/security.txt
+rmdir web/dist/welcome/.well-known

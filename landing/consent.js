@@ -40,9 +40,20 @@
     twq("config", pixelId);
   }
 
+  // Google Analytics (when the page also carries Google Tag Manager) follows the same answer
+  // through Consent Mode: gtm-init.js starts it with storage denied.
+  function analytics(granted) {
+    if (typeof window.gtag === "function") window.gtag("consent", "update", { analytics_storage: granted ? "granted" : "denied" });
+  }
+
   function forget() {
-    // Drop the click id and the first-party cookies X's script sets.
+    // Drop the click id, the first-party cookies X's script sets and Google Analytics' cookies.
     var names = ["av_twclid", "_twclid", "_twpid", "_twsid"];
+    var all = document.cookie.split("; ");
+    for (var j = 0; j < all.length; j++) {
+      var n = all[j].split("=")[0];
+      if (n === "_ga" || n.indexOf("_ga_") === 0) names.push(n);
+    }
     var parent = location.hostname.split(".").slice(-2).join(".");
     for (var i = 0; i < names.length; i++) {
       document.cookie = names[i] + "=; Path=/; Max-Age=0";
@@ -54,11 +65,13 @@
   document.getElementById("consent-accept").addEventListener("click", function () {
     setCookie("av_marketing", "1", 15552000);
     banner.hidden = true;
+    analytics(true);
     loadPixel();
   });
   document.getElementById("consent-decline").addEventListener("click", function () {
     var had = choice() === "1";
     setCookie("av_marketing", "0", 15552000);
+    analytics(false);
     forget();
     banner.hidden = true;
     // X's script can't be unloaded; a reload leaves the page without it.

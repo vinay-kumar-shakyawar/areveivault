@@ -8,6 +8,7 @@
     { "source": "/help", "destination": "/welcome/docs/index.html", "permanent": false },
     { "source": "/docs", "destination": "/welcome/docs/index.html", "permanent": false },
     { "source": "/welcome/docs", "destination": "/welcome/docs/index.html", "permanent": false },
+    { "source": "/:page(privacy|terms|security|about|contact|subprocessors)", "destination": "/welcome/legal/:page.html", "permanent": false },
     { "source": "/", "missing": [{ "type": "cookie", "key": "__Host-av_session" }], "destination": "/welcome", "permanent": false }
   ],
   "rewrites": [

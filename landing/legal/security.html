@@ -1,0 +1,69 @@
+        <p class="section-lede">Arevei Vault is zero-knowledge: your data is encrypted on your device, and our servers only ever hold data they cannot read. This page explains how that works, what it protects against, what it does not, and how to report a problem.</p>
+
+        <h2 id="model">Encryption model</h2>
+        <table class="docs-table">
+          <thead><tr><th>Part</th><th>What we use</th></tr></thead>
+          <tbody>
+            <tr><td>Two secrets</td><td>Your vault opens with your master password plus a Secret Key that is generated on your device. The Secret Key lives only on your devices and your printed Emergency Kit.</td></tr>
+            <tr><td>Key derivation</td><td><code>Argon2id</code> turns your master password and Secret Key into your encryption keys. It is deliberately slow, which makes guessing expensive.</td></tr>
+            <tr><td>Encryption</td><td><code>XChaCha20-Poly1305</code>, with a separate key for every item. Item names, website addresses, notes and attachments are encrypted, not only passwords.</td></tr>
+            <tr><td>Sign-in</td><td><code>OPAQUE</code>, a protocol that proves you know your master password without sending it to us, not even in scrambled form.</td></tr>
+            <tr><td>Two-step sign-in</td><td>A 6-digit code from an authenticator app is required on every account. Ten single-use backup codes are printed on your Emergency Kit; we keep only keyed hashes of them.</td></tr>
+            <tr><td>Recovery</td><td>We cannot reset a master password. An optional recovery code, created and kept by you, holds a second encrypted copy of your account key; we store a check value for it and never the code. Without your authenticator app or a backup code, two-step verification is reset only after an email confirmation and a 7-day wait that you can cancel.</td></tr>
+            <tr><td>Sharing</td><td>A shared project's key is encrypted separately to each member's public key (<code>HPKE</code> with <code>X25519</code>). When someone is removed, the project's keys are replaced.</td></tr>
+            <tr><td>Activity log</td><td>Each entry is chained to the one before it, so entries cannot be quietly changed or removed.</td></tr>
+          </tbody>
+        </table>
+        <p>All of this runs on your device. The same cryptographic code is used by the web app and the browser extension.</p>
+
+        <h2 id="what-we-store">What our servers hold</h2>
+        <ul>
+          <li><strong>Can't read:</strong> everything in your vault, including item names and website addresses, and your encrypted keys.</li>
+          <li><strong>Can read:</strong> your email address, your list of devices and sessions with IP addresses, team membership and roles, and the activity log of security events.</li>
+          <li><strong>Never receive:</strong> your master password and your Secret Key.</li>
+        </ul>
+        <p>If our database were copied tomorrow, the vault data in it would be unusable without both your master password and your Secret Key.</p>
+
+        <h2 id="threat-model">What this protects against</h2>
+        <ul>
+          <li><strong>A breach of our servers or database.</strong> An attacker gets encrypted data. Guessing a master password does not help without the Secret Key, which was never on the server.</li>
+          <li><strong>A curious or compelled operator.</strong> We cannot read your vault, so we cannot be made to hand over readable contents.</li>
+          <li><strong>Phishing sites.</strong> The extension offers a login only on the exact site it belongs to, never fills without your click, and ignores hidden fields and look-alike domains.</li>
+          <li><strong>A lost or unattended laptop.</strong> By default the vault locks itself after 5 minutes idle and when the browser closes, and the clipboard is cleared 30 seconds after you copy a secret.</li>
+          <li><strong>Guessing at sign-in.</strong> Attempts are rate limited, and repeated failures slow an account down and then lock it for a while.</li>
+        </ul>
+
+        <h2 id="limits">What it can't protect against</h2>
+        <p>We would rather say this plainly than have you assume otherwise.</p>
+        <ul>
+          <li><strong>Malware on your device.</strong> If your computer is compromised while your vault is unlocked, no password manager can protect what is on screen or in memory.</li>
+          <li><strong>A weak or reused master password combined with a leaked Secret Key.</strong> Choose a strong master password and keep your Emergency Kit private.</li>
+          <li><strong>People you share with.</strong> Someone with access to a project can use the credentials in it. Read-only and copy-only access limit what the app shows them, and the activity log records what they did, but access cannot be un-given after the fact. Change shared credentials when someone leaves.</li>
+          <li><strong>A web app served by us.</strong> Like every web-based vault, you rely on us delivering honest code. We reduce that risk with a strict Content Security Policy, no third-party code inside the vault, and reproducible, signed builds so that what we ship can be checked against the public source.</li>
+        </ul>
+
+        <h2 id="hosting">Where data is hosted</h2>
+        <p>The vault's database and application servers run in Singapore. All connections use TLS. The full list of providers and regions is on the <a href="subprocessors.html">Sub-processors</a> page.</p>
+
+        <h2 id="backups">Backups</h2>
+        <p>Our database provider keeps a short point-in-time restore history, so the database can be brought back to a recent earlier state. Backups contain the same encrypted vault data as the live database, so they are no more readable than it is.</p>
+        <p>You can also export an encrypted backup of your own vault at any time, and we recommend keeping one.</p>
+
+        <h2 id="audit">Audit status</h2>
+        <p>Arevei Vault has not yet had an independent third-party security audit. We plan to commission one and will publish the result here. Until then:</p>
+        <ul>
+          <li>the source code is public under the MIT license at <a href="{{REPO_URL}}">{{REPO_URL}}</a>, including all of the cryptographic code</li>
+          <li>we use well-reviewed, published algorithms and existing open-source implementations, and no cryptography of our own invention</li>
+          <li>every change runs automated tests, dependency vulnerability checks and static analysis</li>
+        </ul>
+
+        <h2 id="disclosure">Responsible disclosure</h2>
+        <p>If you find a security problem in Arevei Vault, please tell us privately at {{SECURITY_EMAIL}}, or through "Report a vulnerability" on the GitHub repository. Please do not open a public issue.</p>
+        <ul>
+          <li>Include the steps to reproduce it and what an attacker could do with it.</li>
+          <li>We acknowledge reports within 3 working days and keep you updated until it is fixed.</li>
+          <li>Give us a reasonable time to fix the issue before you publish.</li>
+          <li>Test only against accounts you own. Do not access other people's data, and do not run tests that degrade the service.</li>
+        </ul>
+        <p>We will not take legal action against anyone who reports in good faith and follows these points. We do not run a paid bug bounty at the moment, but we are glad to credit you.</p>
+        <p>A machine-readable version of this contact is at <code>/.well-known/security.txt</code>.</p>

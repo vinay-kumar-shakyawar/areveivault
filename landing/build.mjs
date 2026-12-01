@@ -18,12 +18,19 @@
 // id, e.g. tw-p3nyd-p3nyf; needs X_PIXEL_ID and builds signup-conversion.html, the page the app
 // frames after a sign-up). With GTM_ID and X_PIXEL_ID both unset the pages ship no JavaScript.
 // SUPPORT_EMAIL (shown at the foot of every Help Center page under docs/; left out while unset).
+// Company and legal pages (legal/): COMPANY_NAME (default "Arevei"), COMPANY_LEGAL_NAME and
+// COMPANY_ADDRESS (the registered name and address; both left out while unset), GRIEVANCE_OFFICER
+// (the named contact India's DPDP Act asks for; unset: only the privacy address is shown),
+// PRIVACY_EMAIL and SECURITY_EMAIL (both default to the support address; these pages show
+// support@arevei.com while SUPPORT_EMAIL is unset). SECURITY_EMAIL is also the contact in
+// .well-known/security.txt, which the host must serve from the site root.
 
 import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildDocs } from "./docs/build-docs.mjs";
+import { buildLegal } from "./legal/build-legal.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -67,7 +74,7 @@ const consentTags = X_PIXEL_ID ? `  <script defer src="${ASSET_BASE}consent.js" 
 const consentBanner = X_PIXEL_ID
   ? `  <p class="consent-reopen"><button type="button" id="consent-open" hidden>Cookie settings</button></p>
   <div class="consent" id="consent" role="region" aria-label="Cookie consent" hidden>
-    <p><strong>Marketing cookies.</strong> May we use a cookie from X (Twitter) to see which of our ads lead to sign-ups? It is never loaded inside your vault.</p>
+    <p><strong>Cookies.</strong> May we use cookies from Google Analytics to measure visits, and from X (Twitter) to see which of our ads lead to sign-ups? They are never loaded inside your vault.</p>
     <div class="consent-actions">
       <button type="button" class="btn btn-sm btn-ghost" id="consent-decline">Decline</button>
       <button type="button" class="btn btn-sm btn-primary" id="consent-accept">Accept</button>
@@ -91,7 +98,7 @@ for (const page of ["index.html", "install-extension.html", "thanks.html", "requ
     .replaceAll("{{APP_URL}}", APP_URL)
     .replaceAll("{{SITE_URL}}", SITE_URL)
     .replaceAll("{{EXTENSION_URL}}", EXTENSION_URL)
-    .replace(/href="(favicon\.svg|tokens\.css|styles\.css|install-extension\.html|docs\/index\.html|fonts\/[^"]+)"/g, (_, f) => `href="${ASSET_BASE}${f}"`)
+    .replace(/href="(favicon\.svg|tokens\.css|styles\.css|install-extension\.html|docs\/index\.html|legal\/[a-z-]+\.html|fonts\/[^"]+)"/g, (_, f) => `href="${ASSET_BASE}${f}"`)
     .replace(/poster="(launch-film-poster\.jpg)"/g, (_, f) => `poster="${ASSET_BASE}${f}"`)
     .replace("</head>", () => `${gtmTags}${consentTags}</head>`)
     .replace("</body>", () => `${consentBanner}</body>`);
@@ -112,6 +119,36 @@ buildDocs({
   bodyTags: consentBanner,
   supportEmail: SUPPORT_EMAIL,
 });
+// Company and legal pages (landing/legal), one folder down like the Help Center. They carry no
+// analytics or consent tags.
+const email = (name, fallback) => {
+  const v = (process.env[name] || fallback).trim();
+  if (!/^[^\s@"<>]+@[^\s@"<>]+$/.test(v)) throw new Error(`${name} must be an email address`);
+  return v;
+};
+const LEGAL_SUPPORT = SUPPORT_EMAIL || "support@arevei.com";
+const SECURITY_EMAIL = email("SECURITY_EMAIL", LEGAL_SUPPORT);
+buildLegal({
+  out,
+  base: docsBase,
+  appUrl: APP_URL,
+  repoUrl: REPO_URL,
+  company: (process.env.COMPANY_NAME || "Arevei").trim(),
+  legalName: (process.env.COMPANY_LEGAL_NAME || "").trim(),
+  address: (process.env.COMPANY_ADDRESS || "").trim(),
+  grievanceOfficer: (process.env.GRIEVANCE_OFFICER || "").trim(),
+  supportEmail: LEGAL_SUPPORT,
+  privacyEmail: email("PRIVACY_EMAIL", LEGAL_SUPPORT),
+  securityEmail: SECURITY_EMAIL,
+});
+// RFC 9116. Expires must stay in the future, so it is set a year ahead on every build.
+const siteOrigin = new URL(SITE_URL).origin;
+const expires = new Date(Date.now() + 365 * 864e5).toISOString().replace(/\.\d+Z$/, "Z");
+mkdirSync(join(out, ".well-known"), { recursive: true });
+writeFileSync(
+  join(out, ".well-known", "security.txt"),
+  `Contact: mailto:${SECURITY_EMAIL}\nContact: ${REPO_URL}/security/advisories/new\nExpires: ${expires}\nPreferred-Languages: en\nCanonical: ${siteOrigin}/.well-known/security.txt\nPolicy: ${siteOrigin}/security\n`,
+);
 copyFileSync(join(here, "styles.css"), join(out, "styles.css"));
 copyFileSync(join(here, "launch-film-poster.jpg"), join(out, "launch-film-poster.jpg"));
 copyFileSync(join(here, "og-image.png"), join(out, "og-image.png"));

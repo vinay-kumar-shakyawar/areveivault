@@ -5,6 +5,9 @@
   "outputDirectory": "dist",
   "framework": null,
   "cleanUrls": true,
+  "redirects": [
+    { "source": "/:page(privacy|terms|security|about|contact|subprocessors)", "destination": "/legal/:page", "permanent": false }
+  ],
   "headers": [
     {
       "source": "/(.*)",
