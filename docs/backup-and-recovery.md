@@ -66,3 +66,18 @@ Then point a staging API at the scratch database (same `SERVER_SECRET_KEY`). A t
 | Suspected server compromise | Rotate `SERVER_SECRET_KEY`, rotate DB and Redis passwords, revoke all sessions (`DELETE FROM sessions`), rebuild images from a verified git tag, and compare served bundle hashes against the signed release (§12.3). Tell users to unlock through the extension until build verification passes. Review the audit log, and compare hourly checkpoints against those held on Owner devices. Users' vault contents stay protected by the master password and Secret Key, but **any credentials a malicious server-delivered web bundle could have captured** should be considered exposed for users who unlocked in the plain web app during the compromise window. |
 | Owner loses the master password | Personal Vault: unrecoverable by design. Shared projects: another admin re-grants access after the owner creates a new account (architecture §9). |
 | All owners and admins lose access | **Unrecoverable for shared projects.** Keep at least two owners at all times. |
+
+## Hosted vault (vault.arevei.com)
+
+The hosted database is on Neon, which keeps only a few hours of restore history on its free plan, and the backup container above is not part of that deployment. `.github/workflows/backup.yml` covers it: every night it runs `pg_dump`, encrypts the dump to the offline age key and uploads it to private S3-compatible storage (30 daily and 12 monthly copies). It never stores the dump as a workflow artifact, because the repository is public.
+
+Setup, once:
+
+1. Generate an age key pair on an offline machine (`age-keygen -o backup-key.txt`). Keep the file offline; the public key (`age1…`) is `BACKUP_AGE_RECIPIENT`.
+2. Create a private bucket and an access key that can write to it, and write an rclone config with one remote for it. That file's content is `BACKUP_RCLONE_CONF`; the destination, for example `backups:arevei-vault-backups`, is `BACKUP_RCLONE_REMOTE`.
+3. Set `BACKUP_DATABASE_URL` to the direct (not pooled) Neon connection string.
+4. Add the four values as repository secrets, then run the workflow once from the Actions tab and check that a file appears in the bucket.
+
+Restore drill: download a `db-*.dump.age` file, create a fresh Neon branch or scratch database, and run `age -d -i backup-key.txt db-….dump.age | pg_restore --no-owner -d "$SCRATCH_DATABASE_URL"`.
+
+Limits: attachments are stored on the API host and are not in this backup. GitHub pauses scheduled workflows in a repository with no activity for 60 days, so check the Actions tab if the project goes quiet.

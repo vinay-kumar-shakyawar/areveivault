@@ -1,0 +1,78 @@
+# Nightly encrypted backup of the hosted database (Neon keeps only a few hours of restore history
+# on its free plan). The dump is encrypted to an offline age key before it leaves the runner and is
+# stored in private S3-compatible storage, never as a workflow artifact: this repository is public.
+#
+# Does nothing until these repository secrets exist (Settings → Secrets and variables → Actions):
+#   BACKUP_DATABASE_URL   the direct (not pooled) Postgres connection string
+#   BACKUP_AGE_RECIPIENT  the age public key (age1…); the matching private key stays offline
+#   BACKUP_RCLONE_CONF    an rclone config file with one remote for the private bucket
+#   BACKUP_RCLONE_REMOTE  where to put the files, e.g. "backups:arevei-vault-backups"
+# Restore: docs/backup-and-recovery.md. Attachments live on the API host and are not covered here.
+name: Database backup
+
+on:
+  schedule:
+    - cron: "30 20 * * *" # 02:00 IST
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: database-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+      AGE_RECIPIENT: ${{ secrets.BACKUP_AGE_RECIPIENT }}
+      RCLONE_CONF: ${{ secrets.BACKUP_RCLONE_CONF }}
+      RCLONE_REMOTE: ${{ secrets.BACKUP_RCLONE_REMOTE }}
+    steps:
+      - name: Check configuration
+        id: cfg
+        run: |
+          if [ -z "$DATABASE_URL" ] || [ -z "$AGE_RECIPIENT" ] || [ -z "$RCLONE_CONF" ] || [ -z "$RCLONE_REMOTE" ]; then
+            echo "::warning::Backup secrets are not set: NO BACKUP WAS MADE. See the top of .github/workflows/backup.yml."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install age and rclone
+        if: steps.cfg.outputs.ready == 'true'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq age rclone
+
+      - name: Dump and encrypt
+        if: steps.cfg.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          ts=$(date -u +%Y%m%dT%H%M%SZ)
+          echo "TS=$ts" >> "$GITHUB_ENV"
+          mkdir out
+          # pg_dump must be at least as new as the server; the newest client dumps older servers too.
+          docker run --rm -e DATABASE_URL postgres:18 \
+            sh -c 'pg_dump "$DATABASE_URL" --format=custom --no-owner' \
+            | age -r "$AGE_RECIPIENT" > "out/db-$ts.dump.age"
+          # An empty database still dumps to a few kilobytes; anything smaller means the dump failed.
+          size=$(stat -c %s "out/db-$ts.dump.age")
+          if [ "$size" -lt 2000 ]; then echo "::error::dump is only $size bytes"; exit 1; fi
+          (cd out && sha256sum "db-$ts.dump.age" > "SHA256SUMS-$ts")
+          echo "encrypted dump: $size bytes"
+
+      - name: Upload and prune
+        if: steps.cfg.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s\n' "$RCLONE_CONF" > "$RUNNER_TEMP/rclone.conf"
+          rc() { rclone --config "$RUNNER_TEMP/rclone.conf" "$@"; }
+          rc copy out "$RCLONE_REMOTE/daily"
+          # The first backup of each month is also kept as a monthly.
+          if [ "$(date -u +%d)" = "01" ]; then rc copy out "$RCLONE_REMOTE/monthly"; fi
+          rc delete --min-age 30d "$RCLONE_REMOTE/daily"
+          rc delete --min-age 365d "$RCLONE_REMOTE/monthly"
+          rm -f "$RUNNER_TEMP/rclone.conf"
+          echo "backup ok $TS"
