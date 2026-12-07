@@ -236,6 +236,9 @@ function InvitesTab() {
       <section className="av-card p-5">
         <h3 className="text-[14px] font-semibold">Invite a team member</h3>
         <p className="mt-1 text-[13px] text-muted">Invites expire after 7 days and work once. We email the link, and you can also send it yourself through a channel you trust. Someone who already has an Arevei Vault account signs in and joins with it. New members need your approval.</p>
+        <p className="mt-2 text-[13px] text-muted">
+          An invitation makes the person part of <strong className="text-fg">your team</strong>. To give another company, a client or a freelancer access to one project, do not invite them: open the project and use <strong className="text-fg">Share</strong>. They keep their own account and see only that project's passwords.
+        </p>
         <form
           className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end"
           onSubmit={(e) => {

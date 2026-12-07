@@ -55,21 +55,30 @@ export function ProjectShareDialog({ vaultId, name, open, onClose }: { vaultId: 
 
   const share = () =>
     run(async () => {
-      const to = email.trim().toLowerCase();
-      const colleague = team.find((m) => m.email === to);
-      if (colleague) {
-        // Someone from the team: a real member of the project, who can also add items to it.
-        const has = inside.some((i) => i.user_id === colleague.user_id);
-        const grant = has ? null : await engine.call<any>("grant_vault", { vault_id: vaultId, user_id: colleague.user_id });
-        await api.putVaultMember(vaultId, colleague.user_id, { role: role === "editor" ? "member" : "read_only", copy_only: false, grant });
+      const list = [...new Set(email.toLowerCase().split(/[\s,;]+/).filter(Boolean))];
+      const bad = list.find((a) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a));
+      if (!list.length || bad) throw new Error(bad ? `“${bad}” is not an email address.` : "Enter an email address.");
+      let joined = 0;
+      for (const to of list) {
+        const colleague = team.find((m) => m.email === to);
+        if (colleague) {
+          // Someone from the team: a real member of the project, who can also add items to it.
+          const has = inside.some((i) => i.user_id === colleague.user_id);
+          const grant = has ? null : await engine.call<any>("grant_vault", { vault_id: vaultId, user_id: colleague.user_id });
+          await api.putVaultMember(vaultId, colleague.user_id, { role: role === "editor" ? "member" : "read_only", copy_only: false, grant });
+          joined++;
+        } else {
+          // Anyone else, another company included: they get the items and stay outside the team.
+          await shareProject(vaultId, to, role);
+        }
+      }
+      if (joined) {
         load();
         await refresh();
-        setEmail("");
-        return `${to} can now open this project. It is in their sidebar.`;
       }
-      await shareProject(vaultId, to, role);
       setEmail("");
-      return `Project shared with ${to}. We sent them an email.`;
+      const outsiders = list.length - joined;
+      return outsiders ? `Shared with ${list.length === 1 ? list[0] : `${list.length} people`}. People outside your team were sent an email.` : `${list.length === 1 ? list[0] : `${list.length} people`} can now open this project from their sidebar.`;
     });
 
   const removeMember = (userId: string) =>
@@ -94,8 +103,8 @@ export function ProjectShareDialog({ vaultId, name, open, onClose }: { vaultId: 
         >
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
             <div className="flex-1">
-              <Field label="Email address" htmlFor="pshare-email">
-                <Input id="pshare-email" type="email" required autoComplete="off" list="pshare-suggest" placeholder="Start typing a name or email" value={email} onChange={(e) => setEmail(e.target.value)} data-testid="project-share-email" />
+              <Field label="Email addresses" htmlFor="pshare-email" hint="One or several, separated by commas.">
+                <Input id="pshare-email" type="text" inputMode="email" required autoComplete="off" list="pshare-suggest" placeholder="Start typing a name or email" value={email} onChange={(e) => setEmail(e.target.value)} data-testid="project-share-email" />
               </Field>
               <datalist id="pshare-suggest">
                 {suggestions.map((s) => (
@@ -113,9 +122,15 @@ export function ProjectShareDialog({ vaultId, name, open, onClose }: { vaultId: 
               Share
             </Button>
           </div>
-          <p className="text-[12px] text-muted">
-            Everything in this project is shared, and whatever is added to it later. A team member sees the project in their sidebar. Someone outside the team finds its items under “Shared with me”.
-          </p>
+          <ul className="list-disc space-y-1 pl-5 text-[12px] text-muted">
+            <li>Everything in this project is shared, and whatever is added to it later. Nothing else of yours is.</li>
+            <li>
+              <strong className="text-fg">Someone from your team</strong> sees the project in their own sidebar.
+            </li>
+            <li>
+              <strong className="text-fg">Someone from another company</strong> stays in their own company: they do not join your team and see nothing else of it. The passwords appear in their vault under “Shared with me”, grouped under your name.
+            </li>
+          </ul>
           {error ? <Status tone="danger">{error}</Status> : null}
         </form>
 

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { CheckSquare, FolderInput, Search, Square, Star, Trash2, Users } from "lucide-react";
 import type { ItemSummary, VaultSummary } from "@arevei/client";
 import { Avatar, Button, Input, Modal, Status } from "@arevei/ui";
@@ -74,6 +74,9 @@ export function ItemList({
   const { data, loading } = useEngine<ItemSummary[]>("list_items", args);
   let items = data ?? [];
   if (view.k === "authenticators") items = items.filter((i) => i.type === "authenticator" || i.has_totp);
+  // Shared with me: one group per person who shared, like folders by sender.
+  const bySender = view.k === "shared-in";
+  if (bySender) items = [...items].sort((a, b) => (a.shared_by ?? "").localeCompare(b.shared_by ?? "") || a.title.localeCompare(b.title));
   const fav = new Set(prefs.favorites);
   // Choosing several items to move in one go.
   const [picking, setPicking] = useState(false);
@@ -134,11 +137,17 @@ export function ItemList({
                     ? "You have not shared anything yet. Open an item and choose Share."
                     : "No items yet."}</div>
         ) : null}
-        {items.map((it) => {
+        {items.map((it, idx) => {
           const T = TYPES[it.type] ?? TYPES.secure_note;
+          const header = bySender && (idx === 0 || items[idx - 1].shared_by !== it.shared_by);
           return (
+            <Fragment key={it.id}>
+              {header ? (
+                <div className="border-b border-line bg-surface px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted" data-testid="shared-in-group">
+                  From {it.shared_by ?? "someone"} · {items.filter((x) => x.shared_by === it.shared_by).length}
+                </div>
+              ) : null}
             <button
-              key={it.id}
               role="option"
               aria-selected={it.id === selectedId}
               className="row-item"
@@ -171,6 +180,7 @@ export function ItemList({
               </span>
               {it.deleted_at ? <Trash2 className="h-4 w-4 text-muted" strokeWidth={1.5} aria-hidden /> : <T.icon className="h-4 w-4 flex-none text-muted" strokeWidth={1.5} aria-hidden />}
             </button>
+            </Fragment>
           );
         })}
       </div>
