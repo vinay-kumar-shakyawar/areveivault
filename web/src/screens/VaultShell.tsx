@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, Menu, Plus, RefreshCw, Search } from "lucide-react";
+import { AlertTriangle, Menu, Plus, RefreshCw, Search, Share2 } from "lucide-react";
 import type { VaultSummary } from "@arevei/client";
 import { Button, IconButton } from "@arevei/ui";
 import { formatWhen } from "../components/BackupCodes";
@@ -14,6 +14,7 @@ import { CommandPalette } from "./CommandPalette";
 import { ItemDetail } from "./ItemDetail";
 import { ItemEditor, type EditorTarget } from "./ItemEditor";
 import { ItemList, viewTitle } from "./ItemList";
+import { ProjectShareDialog } from "./ProjectShare";
 import { SecurityScreen } from "./Security";
 import { SettingsScreen } from "./Settings";
 import { Sidebar } from "./Sidebar";
@@ -28,6 +29,7 @@ export function VaultShell() {
   const [palette, setPalette] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [projectShare, setProjectShare] = useState(false);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -59,6 +61,8 @@ export function VaultShell() {
 
   const currentVault = view.k === "vault" ? vl?.vaults.find((v) => v.id === view.id) : undefined;
   const canCreate = !currentVault || currentVault.role !== "read_only";
+  // A project's owner or manager can share the whole project by email.
+  const canShareProject = currentVault?.kind === "project" && currentVault.unlocked && (currentVault.role === "owner" || currentVault.role === "manager");
   const list = isListView(view);
 
   const listHeader = (
@@ -72,6 +76,11 @@ export function VaultShell() {
       <IconButton label="Sync now" onClick={() => void doRefresh()} disabled={syncing} data-testid="sync-now">
         <RefreshCw aria-hidden className={syncing ? "animate-spin" : ""} />
       </IconButton>
+      {canShareProject ? (
+        <Button size="sm" onClick={() => setProjectShare(true)} data-testid="project-share">
+          <Share2 aria-hidden /> Share
+        </Button>
+      ) : null}
       {view.k !== "trash" && canCreate ? (
         <Button size="sm" variant="primary" onClick={() => setEditor({ mode: "new", vaultId: currentVault?.id })} data-testid="new-item">
           <Plus aria-hidden /> New
@@ -185,6 +194,9 @@ export function VaultShell() {
       </div>
 
       <CommandPalette open={palette} onClose={() => setPalette(false)} onPick={(id) => (setView({ k: "all" }), setSelected(id))} />
+      {currentVault && canShareProject ? (
+        <ProjectShareDialog vaultId={currentVault.id} name={currentVault.name} open={projectShare} onClose={() => setProjectShare(false)} />
+      ) : null}
       {editor ? (
         <ItemEditor
           target={editor}

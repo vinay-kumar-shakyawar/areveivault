@@ -1,8 +1,10 @@
 import { useMemo, useState } from "react";
-import { Search, Star, Trash2, Users } from "lucide-react";
+import { CheckSquare, FolderInput, Search, Square, Star, Trash2, Users } from "lucide-react";
 import type { ItemSummary, VaultSummary } from "@arevei/client";
-import { Avatar, Input, Status } from "@arevei/ui";
-import { useApp } from "../lib/app";
+import { Avatar, Button, Input, Modal, Status } from "@arevei/ui";
+import { moveItems, useApp } from "../lib/app";
+import { toast } from "../lib/toast";
+import { MoveForm } from "./ItemDetail";
 import { useEngine } from "../lib/hooks";
 import { TYPES } from "../lib/itemTypes";
 import type { View } from "../lib/nav";
@@ -73,6 +75,15 @@ export function ItemList({
   let items = data ?? [];
   if (view.k === "authenticators") items = items.filter((i) => i.type === "authenticator" || i.has_totp);
   const fav = new Set(prefs.favorites);
+  // Choosing several items to move in one go.
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [moveOpen, setMoveOpen] = useState(false);
+  const { data: vaultList } = useEngine<{ vaults: VaultSummary[] }>("list_vaults", {});
+  const canPick = view.k !== "trash" && view.k !== "shared-in";
+  const movable = items.filter((i) => !i.shared_in && !i.deleted_at);
+  const stopPicking = () => (setPicking(false), setPicked([]));
+  const toggle = (id: string) => setPicked(picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
 
   return (
     <div className="flex h-full flex-col">
@@ -84,6 +95,28 @@ export function ItemList({
           <Input className="pl-8" placeholder="Filter" value={query} onChange={(e) => setQuery(e.target.value)} data-testid="list-filter" />
         </label>
       </div>
+      {canPick && movable.length ? (
+        <div className="flex items-center gap-2 border-b border-line px-3 py-2 text-[12px] text-muted">
+          {picking ? (
+            <>
+              <button className="underline underline-offset-2 hover:text-fg" onClick={() => setPicked(picked.length === movable.length ? [] : movable.map((i) => i.id))}>
+                {picked.length === movable.length ? "Clear" : "Select all"}
+              </button>
+              <span className="flex-1">{picked.length} selected</span>
+              <Button size="sm" disabled={!picked.length} onClick={() => setMoveOpen(true)} data-testid="bulk-move">
+                <FolderInput aria-hidden /> Move
+              </Button>
+              <Button size="sm" onClick={stopPicking}>
+                Done
+              </Button>
+            </>
+          ) : (
+            <button className="underline underline-offset-2 hover:text-fg" onClick={() => setPicking(true)} data-testid="bulk-select">
+              Select several to move
+            </button>
+          )}
+        </div>
+      ) : null}
       {view.k === "trash" ? (
         <div className="border-b border-line px-4 py-2 text-[12px] text-muted">
           <Status tone="neutral">Items in Trash are permanently deleted after 30 days.</Status>
@@ -109,10 +142,17 @@ export function ItemList({
               role="option"
               aria-selected={it.id === selectedId}
               className="row-item"
-              onClick={() => onSelect(it.id)}
+              onClick={() => (picking ? (it.shared_in ? undefined : toggle(it.id)) : onSelect(it.id))}
               data-testid="item-row"
               data-item-title={it.title}
             >
+              {picking && !it.shared_in ? (
+                picked.includes(it.id) ? (
+                  <CheckSquare className="h-4 w-4 flex-none text-fg" strokeWidth={1.75} aria-label="Selected" />
+                ) : (
+                  <Square className="h-4 w-4 flex-none text-muted" strokeWidth={1.5} aria-label="Not selected" />
+                )
+              ) : null}
               <Avatar name={it.title} size={32} />
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-1.5">
@@ -134,6 +174,20 @@ export function ItemList({
           );
         })}
       </div>
+      <Modal open={moveOpen} onClose={() => setMoveOpen(false)} title={`Move ${picked.length} ${picked.length === 1 ? "item" : "items"}`}>
+        <MoveForm
+          vaults={(vaultList?.vaults ?? []).filter((v) => v.unlocked && v.role !== "read_only")}
+          note="The items are re-encrypted with the destination's key. Items already there stay where they are."
+          onMove={(to) => {
+            const ids = picked.filter((id) => items.find((i) => i.id === id)?.vault_id !== to);
+            setMoveOpen(false);
+            stopPicking();
+            void moveItems(ids, to).then((failed) =>
+              failed ? toast.error(`${failed} of ${ids.length} items could not be moved (no write access to them).`) : toast.success(`${ids.length} ${ids.length === 1 ? "item" : "items"} moved`),
+            );
+          }}
+        />
+      </Modal>
     </div>
   );
 }

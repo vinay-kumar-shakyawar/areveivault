@@ -6,7 +6,7 @@ import { GeneratorPanel } from "../components/Generator";
 import { QrImport } from "../components/QrImport";
 import { api, ConflictError, engine, errorMessage, saveItem } from "../lib/app";
 import { fileToB64, b64ToBytes } from "../lib/files";
-import { emptyItem, TYPE_ORDER, TYPES, type FieldSpec } from "../lib/itemTypes";
+import { emptyItem, FIELD_HINTS, TYPE_ORDER, TYPES, type FieldSpec } from "../lib/itemTypes";
 import { markdownToNotes, notesToMarkdown } from "../lib/richtext";
 import { toast } from "../lib/toast";
 
@@ -187,7 +187,7 @@ export function ItemEditor({ target, onClose, onSaved }: { target: EditorTarget;
       );
     }
     return (
-      <Field key={f.key} label={f.label} htmlFor={id}>
+      <Field key={f.key} label={f.label} htmlFor={id} hint={FIELD_HINTS[String(item.data.type)]?.[f.key]}>
         {control}
       </Field>
     );
@@ -235,7 +235,7 @@ export function ItemEditor({ target, onClose, onSaved }: { target: EditorTarget;
           ) : null}
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Title" htmlFor="f-title">
+            <Field label="Title" htmlFor="f-title" hint="The name you will look for in the list, e.g. the site or service.">
               <Input id="f-title" autoFocus value={item.title} onChange={(e) => setItem({ ...item, title: e.target.value })} data-testid="edit-title" />
             </Field>
             <Field label="Vault" htmlFor="f-vault" hint={sharedIn ? "This item belongs to the person who shared it." : target.mode === "edit" ? "Use Move to change vaults." : undefined}>
@@ -312,7 +312,7 @@ export function ItemEditor({ target, onClose, onSaved }: { target: EditorTarget;
           ) : null}
 
           {item.data.type === "recovery_codes" ? (
-            <Field label="Codes (one per line)" htmlFor="f-codes">
+            <Field label="Codes (one per line)" htmlFor="f-codes" hint="The one-time backup codes the service gave you. Mark each as used after you use it.">
               <Textarea id="f-codes" mono rows={8} value={codesText} onChange={(e) => setCodesText(e.target.value)} spellCheck={false} data-testid="edit-codes" />
             </Field>
           ) : null}
@@ -342,7 +342,7 @@ export function ItemEditor({ target, onClose, onSaved }: { target: EditorTarget;
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Tags" htmlFor="f-tags" hint="Comma separated">
+            <Field label="Tags" htmlFor="f-tags" hint="Words to group items by, separated by commas, e.g. finance, client-x. They appear in the sidebar.">
               <Input id="f-tags" value={tagsText} onChange={(e) => setTagsText(e.target.value)} data-testid="edit-tags" />
             </Field>
             <Field label="Expiry reminder" htmlFor="f-exp" hint="Shown on the Security page. Never sent to the server in plaintext.">

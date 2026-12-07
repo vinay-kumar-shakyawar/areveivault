@@ -23,6 +23,43 @@ export interface FieldSpec {
   placeholder?: string;
 }
 
+/** What each field is for, shown under it in the editor. Keyed by item type, then field. */
+export const FIELD_HINTS: Record<string, Record<string, string>> = {
+  login: {
+    username: "The name or email you sign in with on that site.",
+    password: "The password for that site. Use the wand to generate a strong one.",
+  },
+  authenticator: {
+    issuer: "The service the codes are for, e.g. GitHub.",
+    account: "The account on that service, usually your email or username.",
+    secret: "The setup key the service shows next to its QR code. The 6-digit codes are made from it.",
+    algorithm: "Leave as SHA1 unless the service says otherwise.",
+    digits: "How long each code is. Almost always 6.",
+    period: "How often the code changes. Almost always 30 seconds.",
+  },
+  recovery_codes: { service: "The service these backup codes belong to." },
+  api_key: {
+    service: "The product or API the key is for, e.g. Stripe.",
+    key: "The key or token itself. Some services call it the key ID or public key.",
+    secret: "The secret that goes with the key, if the service gives one.",
+    environment: "Which environment the key works in, so the wrong one is not used by mistake.",
+  },
+  ssh_key: {
+    public_key: "The part you put on servers (usually ends in .pub). Safe to show.",
+    private_key: "The part that must stay secret. Paste the whole file, including the BEGIN and END lines.",
+    passphrase: "The password that unlocks the private key, if it has one.",
+    fingerprint: "A short identifier of the key, to check you have the right one.",
+  },
+  server: {
+    host: "The server's address: a domain name or an IP.",
+    port: "The port to connect on, e.g. 22 for SSH or 5432 for PostgreSQL.",
+    username: "The user to connect as.",
+    password: "That user's password.",
+    database: "The database name, if this is a database server.",
+    connection_string: "A complete connection URL, if you use one instead of the separate fields.",
+  },
+};
+
 export interface TypeSpec {
   label: string;
   icon: LucideIcon;

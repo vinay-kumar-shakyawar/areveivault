@@ -507,6 +507,39 @@ export async function unshareItem(itemId: string, shareId: string): Promise<void
   await sync.sync();
 }
 
+/** Share a whole project by email: every item in it, and those added later. */
+export async function shareProject(vaultId: string, email: string, role: "viewer" | "editor"): Promise<void> {
+  await api.createVaultShare(vaultId, email.trim().toLowerCase(), role);
+  await sync.sync(); // the items get their keys in `completeShares`
+}
+
+export async function unshareProject(vaultId: string, shareId: string): Promise<void> {
+  await api.deleteVaultShare(vaultId, shareId);
+  await sync.sync();
+}
+
+/** Put a copy of an item (one shared with me, say) into a vault of my own. Files are not copied. */
+export async function copyItemTo(itemId: string, vaultId: string): Promise<string> {
+  const d = await engine.call<{ item: Item }>("get_item", { id: itemId });
+  return saveItem(vaultId, { ...structuredClone(d.item), attachments: [] }, null, crypto.randomUUID());
+}
+
+/** Move several items to one vault. Returns how many could not be moved. */
+export async function moveItems(ids: string[], toVaultId: string): Promise<number> {
+  let failed = 0;
+  for (const id of ids) {
+    try {
+      const req = await engine.call("move_item", { id, to_vault_id: toVaultId });
+      await sync.applyItemRows([await api.putItem(req)]);
+    } catch {
+      failed++;
+    }
+  }
+  await sync.sync().catch(() => undefined);
+  bump();
+  return failed;
+}
+
 /** Remove an item that was shared with me from my own list. */
 export async function leaveSharedItem(shareId: string): Promise<void> {
   await api.leaveShare(shareId);
@@ -516,6 +549,8 @@ export async function leaveSharedItem(shareId: string): Promise<void> {
 /** Shares whose key delivery was tried in this session, so a refusal is not retried in a loop. */
 const triedShares = new Set<string>();
 let completingShares = false;
+/** Items given a share key in this session (see `completeShares`). */
+const preparedItems = new Set<string>();
 
 /**
  * After every sync: people who accepted a share (or created their account) since I shared an
@@ -525,6 +560,18 @@ async function completeShares(): Promise<void> {
   if (completingShares || state.phase !== "unlocked") return;
   completingShares = true;
   try {
+    // Items that are shared (through their project, say) but have no share key yet get one.
+    const unkeyed = new Set<string>();
+    for (const sh of state.sync?.itemShares ?? []) if (sh.recipient_id && !sh.key_version && !preparedItems.has(sh.item_id)) unkeyed.add(sh.item_id);
+    for (const id of unkeyed) {
+      preparedItems.add(id);
+      try {
+        const prep = await engine.call<{ item: any | null }>("share_item_prepare", { item_id: id });
+        if (prep.item) await sync.applyItemRows([await api.putItem(prep.item)]);
+      } catch {
+        /* not mine to share, or changed meanwhile */
+      }
+    }
     const res = await engine.call<unknown>("pending_item_shares", {});
     const pending = (Array.isArray(res) ? res : []) as { item_id: string; share_id: string; user_id: string; public_keys: unknown }[];
     for (const id of [...triedShares]) if (!pending.some((p) => p.share_id === id)) triedShares.delete(id);

@@ -93,6 +93,18 @@ export interface ItemWrite {
   share_id?: string | null;
 }
 
+/** One person a whole project is shared with. */
+export interface VaultShare {
+  id: string;
+  vault_id: string;
+  recipient_email: string;
+  role: "viewer" | "editor";
+  shared_by: string | null;
+  created_at: number;
+  /** Whether an account uses that address yet. */
+  has_account: boolean;
+}
+
 /** One person an item is shared with. */
 export interface ItemShare {
   id: string;
@@ -245,6 +257,11 @@ export class Api {
     this.request<ItemShare>("PUT", `/items/${encodeURIComponent(itemId)}/shares/${encodeURIComponent(shareId)}`, b);
   deleteShare = (itemId: string, shareId: string) =>
     this.request<void>("DELETE", `/items/${encodeURIComponent(itemId)}/shares/${encodeURIComponent(shareId)}`);
+  /** Share a whole project: every item in the vault, now and later. */
+  createVaultShare = (vaultId: string, email: string, role: string) =>
+    this.request<VaultShare>("POST", `/vaults/${encodeURIComponent(vaultId)}/shares`, { email, role });
+  deleteVaultShare = (vaultId: string, shareId: string) =>
+    this.request<void>("DELETE", `/vaults/${encodeURIComponent(vaultId)}/shares/${encodeURIComponent(shareId)}`);
   /** Accept a share from the link that was emailed to this account's address. */
   claimShare = (token: string) => this.request<{ accepted: boolean }>("POST", "/shared/claim", { token });
   /** Remove an item from my own "Shared with me". */

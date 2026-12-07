@@ -3,11 +3,12 @@
 //! The server only routes: it stores who an item is shared with and the share key sealed
 //! to each recipient (a `KeyGrant` made by the sharer's client). It never sees the key.
 //!
-//! A share goes straight to an account only when that account's email address is verified
-//! (its holder has opened a link we emailed there). Otherwise it waits: the recipient gets
-//! a link, and opening it while signed in to an account with that address accepts the share
-//! and verifies the address. Signing up does not verify an address, so without this step
-//! whoever registered someone's address first would receive what was meant for them.
+//! A share goes straight to the account that uses the address, the way a shared document
+//! does: the recipient is told by email and finds the item under "Shared with me". When no
+//! account uses the address yet, the share waits and is picked up when one is created with it.
+//!
+//! A whole project can be shared the same way (`vault_shares`): a standing rule that gives
+//! the address an item share for every item in the vault, now and later.
 
 use arevei_core::share::KeyGrant;
 use axum::extract::State;
@@ -158,17 +159,9 @@ pub async fn create_share(
         return Err(AppError::conflict("the item has no share key yet"));
     }
 
-    let account: Option<(Uuid, Option<i64>)> =
-        sqlx::query_as("SELECT id, email_verified_at FROM users WHERE email = $1 AND status = 'active'")
-            .bind(&email)
-            .fetch_optional(&mut *tx)
-            .await?;
-    if account.is_none() && !st.cfg.allow_signup {
-        return Err(AppError::bad_request("no Arevei Vault account uses this email address"));
-    }
-    // Straight to the account when its address is verified. A server that cannot send email
-    // cannot verify anyone, so there an existing account is taken at its word.
-    let direct = account.filter(|(_, verified)| verified.is_some() || !st.can_email()).map(|a| a.0);
+    let account = account_for(&mut tx, &st, &email).await?;
+    // Straight to the account that uses the address; nothing for them to confirm.
+    let direct = account;
     let existing: Option<(Uuid, Option<Uuid>)> = sqlx::query_as("SELECT id, recipient_id FROM item_shares WHERE item_id = $1 AND recipient_email = $2")
         .bind(item_id)
         .bind(&email)
@@ -243,10 +236,10 @@ pub async fn create_share(
                 &[
                     &format!("{} wants to share an item from their Arevei Vault with you.", user.email),
                     "",
-                    "To accept, open this link and sign in. If you do not have an Arevei Vault account yet, create one with this email address first; it is free.",
+                    "Create a free Arevei Vault account with this email address and the item is waiting under \"Shared with me\":",
                     &accept_link(&st, token),
                     "",
-                    "The link works for 30 days. If you do not know the sender, ignore this email: nothing is shared until you accept.",
+                    "If you do not know the sender, ignore this email.",
                 ],
             ),
             None => mail::send_to_user(
@@ -391,6 +384,203 @@ pub async fn attach_pending(tx: &mut Tx, user_id: Uuid, email: &str, now: i64) -
     orgs.sort();
     orgs.dedup();
     Ok(orgs)
+}
+
+/// The active account that uses `email`, if any. Without one, sharing only works on a server
+/// where the recipient can create an account.
+async fn account_for(tx: &mut Tx, st: &AppState, email: &str) -> ApiResult<Option<Uuid>> {
+    let account: Option<(Uuid,)> =
+        sqlx::query_as("SELECT id FROM users WHERE email = $1 AND status = 'active'").bind(email).fetch_optional(&mut **tx).await?;
+    if account.is_none() && !st.cfg.allow_signup {
+        return Err(AppError::bad_request("no Arevei Vault account uses this email address"));
+    }
+    Ok(account.map(|a| a.0))
+}
+
+// ---------------------------------------------------------------- whole projects
+
+/// Brings an item's shares in line with the project shares of the vault it is in: called
+/// when an item is created in a vault or moved into it.
+pub async fn apply_vault_shares(tx: &mut Tx, item_id: Uuid, vault_id: Uuid, now: i64) -> ApiResult<()> {
+    sqlx::query(
+        "DELETE FROM item_shares WHERE item_id = $1 AND vault_share_id IS NOT NULL
+           AND vault_share_id NOT IN (SELECT id FROM vault_shares WHERE vault_id = $2)",
+    )
+    .bind(item_id)
+    .bind(vault_id)
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO item_shares (id, org_id, item_id, recipient_email, recipient_id, role, shared_by, created_at, vault_share_id)
+         SELECT gen_random_uuid(), vs.org_id, $1, vs.recipient_email, u.id, vs.role, vs.shared_by, $3, vs.id
+         FROM vault_shares vs LEFT JOIN users u ON u.email = vs.recipient_email AND u.status = 'active'
+         WHERE vs.vault_id = $2
+         ON CONFLICT (item_id, recipient_email) DO NOTHING",
+    )
+    .bind(item_id)
+    .bind(vault_id)
+    .bind(now)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+type VaultShareRow = (Uuid, Uuid, String, String, i64, String, bool);
+
+const VAULT_SHARE_SELECT: &str = "SELECT vs.id, vs.vault_id, vs.recipient_email, vs.role, vs.created_at, su.email,
+            EXISTS (SELECT 1 FROM users ru WHERE ru.email = vs.recipient_email AND ru.status = 'active')
+     FROM vault_shares vs JOIN users su ON su.id = vs.shared_by";
+
+fn vault_share_json(r: &VaultShareRow) -> Value {
+    json!({
+        "id": r.0, "vault_id": r.1, "recipient_email": r.2, "role": r.3, "created_at": r.4,
+        "shared_by": r.5, "has_account": r.6,
+    })
+}
+
+/// Project shares of the vaults a member can see (part of every sync).
+pub async fn vault_shares_for(tx: &mut Tx, vault_ids: &[Uuid]) -> ApiResult<Vec<Value>> {
+    let rows: Vec<VaultShareRow> =
+        sqlx::query_as(&format!("{VAULT_SHARE_SELECT} WHERE vs.vault_id = ANY($1) ORDER BY vs.created_at, vs.id"))
+            .bind(vault_ids)
+            .fetch_all(&mut **tx)
+            .await?;
+    Ok(rows.iter().map(vault_share_json).collect())
+}
+
+/// Organizations (other than the vault's) of the accounts a vault's items are shared with.
+async fn vault_recipient_orgs(tx: &mut Tx, vault_id: Uuid, own_org: Uuid) -> ApiResult<Vec<Uuid>> {
+    let rows: Vec<(Uuid,)> = sqlx::query_as(
+        "SELECT DISTINCT u.org_id FROM item_shares s JOIN items i ON i.id = s.item_id JOIN users u ON u.id = s.recipient_id
+         WHERE i.vault_id = $1 AND u.org_id <> $2",
+    )
+    .bind(vault_id)
+    .bind(own_org)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows.into_iter().map(|r| r.0).collect())
+}
+
+/// Share every item of a vault with an address, now and from here on. Sharing again with
+/// the same address changes what they may do.
+pub async fn create_vault_share(
+    State(st): State<AppState>,
+    user: AuthUser,
+    meta: ReqMeta,
+    P(vault_id): P<Uuid>,
+    Body(r): Body<CreateShareReq>,
+) -> ApiResult<Json<Value>> {
+    ratelimit::ip(&st, &meta, "share").await?;
+    let email = normalize_email(&r.email)?;
+    valid_role(&r.role)?;
+    if email == user.email {
+        return Err(AppError::bad_request("this project is already yours"));
+    }
+    let now = st.now();
+    let mut tx = st.org_tx(user.org_id).await?;
+    vault_access(&mut tx, &user, vault_id).await?.require_share()?;
+    let account = account_for(&mut tx, &st, &email).await?;
+
+    let existing: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM vault_shares WHERE vault_id = $1 AND recipient_email = $2 FOR UPDATE")
+        .bind(vault_id)
+        .bind(&email)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let (share_id, new) = match existing {
+        Some((id,)) => {
+            sqlx::query("UPDATE vault_shares SET role = $2 WHERE id = $1").bind(id).bind(&r.role).execute(&mut *tx).await?;
+            (id, false)
+        }
+        None => {
+            let id = Uuid::new_v4();
+            sqlx::query("INSERT INTO vault_shares (id, org_id, vault_id, recipient_email, role, shared_by, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)")
+                .bind(id)
+                .bind(user.org_id)
+                .bind(vault_id)
+                .bind(&email)
+                .bind(&r.role)
+                .bind(user.user_id)
+                .bind(now)
+                .execute(&mut *tx)
+                .await?;
+            (id, true)
+        }
+    };
+    // Every item in the vault: one that was already shared with them one by one joins the rule.
+    sqlx::query(
+        "INSERT INTO item_shares (id, org_id, item_id, recipient_email, recipient_id, role, shared_by, created_at, vault_share_id)
+         SELECT gen_random_uuid(), i.org_id, i.id, $2, $3, $4, $5, $6, $7 FROM items i WHERE i.vault_id = $1 AND i.deleted_at IS NULL
+         ON CONFLICT (item_id, recipient_email) DO UPDATE SET role = EXCLUDED.role, vault_share_id = EXCLUDED.vault_share_id",
+    )
+    .bind(vault_id)
+    .bind(&email)
+    .bind(account)
+    .bind(&r.role)
+    .bind(user.user_id)
+    .bind(now)
+    .bind(share_id)
+    .execute(&mut *tx)
+    .await?;
+    let (items,): (i64,) = sqlx::query_as("SELECT count(*) FROM item_shares WHERE vault_share_id = $1").bind(share_id).fetch_one(&mut *tx).await?;
+    if new {
+        audit::record(&mut tx, &st, &Actor::from(&user, &meta), Event::new("vault_share", "vault", vault_id).vault(vault_id)).await?;
+    }
+    let rev = bump_revision(&mut tx, user.org_id).await?;
+    let row: VaultShareRow = sqlx::query_as(&format!("{VAULT_SHARE_SELECT} WHERE vs.id = $1")).bind(share_id).fetch_one(&mut *tx).await?;
+    let orgs = vault_recipient_orgs(&mut tx, vault_id, user.org_id).await?;
+    tx.commit().await?;
+    st.publish(user.org_id, rev);
+    nudge_orgs(&st, &orgs).await?;
+
+    if new {
+        let what = format!("a project ({items} {})", if items == 1 { "item" } else { "items" });
+        let can = format!("You {}.", if r.role == "editor" { "can view and edit them" } else { "can view them" });
+        let mut lines = vec![format!("{} shared {what} from their Arevei Vault with you.", user.email), can, String::new()];
+        if account.is_some() {
+            lines.push("The items are under \"Shared with me\" in your vault:".into());
+        } else {
+            lines.push("Create a free Arevei Vault account with this email address and the items are waiting under \"Shared with me\":".into());
+        }
+        lines.push(format!("{}/signin", st.cfg.public_origin));
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        mail::send_to_user(&st, &email, &format!("{} shared a project with you on Arevei Vault", user.email), &lines);
+    }
+    Ok(Json(vault_share_json(&row)))
+}
+
+/// Stop sharing a project with an address: the rule and every item share it made go.
+pub async fn delete_vault_share(
+    State(st): State<AppState>,
+    user: AuthUser,
+    meta: ReqMeta,
+    P((vault_id, share_id)): P<(Uuid, Uuid)>,
+) -> ApiResult<StatusCode> {
+    let mut tx = st.org_tx(user.org_id).await?;
+    vault_access(&mut tx, &user, vault_id).await?.require_share()?;
+    let orgs = vault_recipient_orgs(&mut tx, vault_id, user.org_id).await?;
+    sqlx::query("DELETE FROM item_shares WHERE vault_share_id = $1 AND item_id IN (SELECT id FROM items WHERE vault_id = $2)")
+        .bind(share_id)
+        .bind(vault_id)
+        .execute(&mut *tx)
+        .await?;
+    let gone: Option<(String,)> = sqlx::query_as("DELETE FROM vault_shares WHERE id = $1 AND vault_id = $2 RETURNING recipient_email")
+        .bind(share_id)
+        .bind(vault_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let (email,) = gone.ok_or_else(AppError::not_found)?;
+    let rev = bump_revision(&mut tx, user.org_id).await?;
+    audit::record(&mut tx, &st, &Actor::from(&user, &meta), Event::new("vault_unshare", "vault", vault_id).vault(vault_id)).await?;
+    tx.commit().await?;
+    st.publish(user.org_id, rev);
+    nudge_orgs(&st, &orgs).await?;
+    mail::send_to_user(
+        &st,
+        &email,
+        &format!("{} stopped sharing a project with you on Arevei Vault", user.email),
+        &[&format!("{} no longer shares one of their Arevei Vault projects with you. Its items are gone from \"Shared with me\".", user.email)],
+    );
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// The recipient removes an item from their own "Shared with me".

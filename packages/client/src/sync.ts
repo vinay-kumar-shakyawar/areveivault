@@ -19,6 +19,8 @@ export interface SyncResult {
   org: { id: string; org_sign_pk: string } | null;
   /** Who the items I can see are shared with (see `Api.ItemShare`). */
   itemShares: any[];
+  /** Who whole projects are shared with (see `Api.VaultShare`). */
+  vaultShares: import("./api").VaultShare[];
 }
 
 export class SyncManager {
@@ -86,6 +88,7 @@ export class SyncManager {
       members: data.members ?? [],
       org: data.org ?? null,
       itemShares: data.item_shares ?? [],
+      vaultShares: data.vault_shares ?? [],
     };
     this.listeners.forEach((l) => l(result));
     return result;

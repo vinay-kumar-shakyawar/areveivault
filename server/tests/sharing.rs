@@ -60,28 +60,19 @@ async fn share_an_item_with_another_account() {
     assert_eq!(share(&app, &mut alice, &item, "alice@a.com", "viewer").await.status, StatusCode::BAD_REQUEST);
     assert_eq!(share(&app, &mut alice, &item, "bob@b.com", "owner").await.status, StatusCode::BAD_REQUEST);
 
-    // Bob's address is not verified: the share waits for the emailed link.
+    // Bob has an account: the share is his at once, and the email only tells him about it.
     let r = share(&app, &mut alice, &item, "Bob@B.com ", "viewer").await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     let share_id = r.body["id"].as_str().unwrap().to_string();
-    assert!(r.body["recipient_id"].is_null() && r.body["public_keys"].is_null(), "{}", r.body);
+    assert_eq!(r.body["recipient_id"], json!(bob.user_id));
     assert_eq!(r.body["shared_by"], "alice@a.com");
     let mail = app.state.take_mail();
     assert_eq!(mail.len(), 1, "{mail:?}");
     assert_eq!(mail[0].to, "bob@b.com");
     assert!(mail[0].subject.contains("alice@a.com"));
-    let token = mailed_token(&mail, "share");
-    sync(&app, &mut alice).await;
-    assert_eq!(complete_pending(&app, &mut alice).await, 0);
+    assert!(!mail[0].body.contains("#share="), "{}", mail[0].body);
+    // Until Alice's client has sealed the key to him, Bob is sent nothing.
     assert!(sync(&app, &mut bob).await["shared_items"].as_array().unwrap().is_empty());
-
-    // The link only works for the account it was sent to.
-    let r = app.call("POST", "/shared/claim", Some(&carol.token), Some(json!({"token": token}))).await;
-    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
-    assert_eq!(app.call("POST", "/shared/claim", Some(&bob.token), Some(json!({"token": "x".repeat(43)}))).await.status, StatusCode::BAD_REQUEST);
-    let r = app.call("POST", "/shared/claim", Some(&bob.token), Some(json!({"token": token}))).await;
-    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    assert_eq!(app.call("POST", "/shared/claim", Some(&bob.token), Some(json!({"token": token}))).await.status, StatusCode::BAD_REQUEST);
 
     // Alice's client hands over the key on its next sync; then Bob has the item, and only it.
     let sy = sync(&app, &mut alice).await;
@@ -138,7 +129,7 @@ async fn share_an_item_with_another_account() {
     stale["share_key_version"] = json!(0);
     assert_eq!(app.call("PUT", &format!("/items/{item}"), Some(&alice.token), Some(stale)).await.status, StatusCode::CONFLICT);
 
-    // Bob's address is verified now: the next item goes straight to his account, no link.
+    // The next item goes to him the same way.
     let r = put_item(&app, &mut alice, &alice_vault, login_item("Wi-Fi", "https://router.local", "admin", "wifi-pw", ""), None).await;
     let wifi = r.body["id"].as_str().unwrap().to_string();
     app.state.take_mail();
@@ -154,13 +145,12 @@ async fn share_an_item_with_another_account() {
     sync(&app, &mut bob).await;
     assert_eq!(titles(&mut bob.engine, json!({"shared": "in"})).len(), 2);
 
-    // Someone without an account gets an invitation; the share waits for them.
+    // Someone without an account is told by email; the share is theirs once they sign up.
     let r = share(&app, &mut alice, &wifi, "dave@d.com", "viewer").await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    let dave_link = mailed_token(&app.state.take_mail(), "share");
+    assert!(r.body["recipient_id"].is_null(), "{}", r.body);
+    assert_eq!(app.state.take_mail().len(), 1);
     let mut dave = signup(&app, "dave@d.com", None, true).await;
-    assert!(sync(&app, &mut dave).await["shared_items"].as_array().unwrap().is_empty(), "signing up alone accepts nothing");
-    assert_eq!(app.call("POST", "/shared/claim", Some(&dave.token), Some(json!({"token": dave_link}))).await.status, StatusCode::OK);
     sync(&app, &mut alice).await;
     assert_eq!(complete_pending(&app, &mut alice).await, 1);
     sync(&app, &mut dave).await;
@@ -301,15 +291,95 @@ async fn existing_account_joins_a_team_by_invitation() {
     let r = put_item(&app, &mut bob2, &bob_vault, login_item("New", "https://new.com", "b", "p", ""), None).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
 
-    // An account that runs a team of its own stays where it is.
+    // An account with projects of its own brings them along.
     let mut lead = team;
     sync(&app, &mut lead).await;
     let project = e(&mut lead.engine, "create_vault", json!({"name": "Their project"}));
-    assert_eq!(app.call("POST", "/vaults", Some(&lead.token), Some(project)).await.status, StatusCode::OK);
+    assert_eq!(app.call("POST", "/vaults", Some(&lead.token), Some(project.clone())).await.status, StatusCode::OK);
+    sync(&app, &mut lead).await;
+    let pid = project["id"].as_str().unwrap().to_string();
+    assert_eq!(put_item(&app, &mut lead, &pid, login_item("Lead's server", "https://srv.example", "root", "srv-pw", ""), None).await.status, StatusCode::OK);
     let inv = app.call("POST", "/org/invites", Some(&owner.token), Some(json!({"email": "lead@other.com", "role": "member"}))).await;
     let r = app.call("POST", "/org/invites/accept", Some(&lead.token), Some(json!({"invite_token": inv.body["invite_token"]}))).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(app.call("GET", "/auth/session", Some(&lead.token), None).await.body["org_id"], owner.session["org_id"]);
+    // Projects show once the new team's administrator has approved the account.
+    let sy = sync(&app, &mut owner).await;
+    let row = sy["members"].as_array().unwrap().iter().find(|m| m["email"] == "lead@other.com").expect("lead listed").clone();
+    let approval = e(&mut owner.engine, "approve_member", json!({"user_id": lead.user_id, "email": lead.email, "public_keys": row["public_keys"], "now": app.state.now()}));
+    let r = app.call("POST", &format!("/org/members/{}/approve", lead.user_id), Some(&owner.token), Some(json!({"cert": approval["cert"], "grants": approval["grants"]}))).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    lead.pinned = None;
+    sync(&app, &mut lead).await;
+    assert_eq!(titles(&mut lead.engine, json!({})), vec!["Lead's server"]);
+
+    // An account whose own team has other members stays where it is.
+    let solo = signup(&app, "solo@else.com", None, true).await;
+    let inv = app.call("POST", "/org/invites", Some(&solo.token), Some(json!({"email": "owner@arevei.com", "role": "member"}))).await;
+    assert_eq!(inv.status, StatusCode::OK, "{}", inv.body);
+    let r = app.call("POST", "/org/invites/accept", Some(&owner.token), Some(json!({"invite_token": inv.body["invite_token"]}))).await;
     assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
-    assert_eq!(app.call("GET", "/auth/session", Some(&lead.token), None).await.body["role"], "owner");
+    assert_eq!(app.call("GET", "/auth/session", Some(&owner.token), None).await.body["role"], "owner");
+}
+
+/// A whole project shared by email: every item in it, and the ones added later.
+#[tokio::test]
+async fn share_a_whole_project() {
+    let app = spawn_with(|c| c.allow_signup = true).await;
+    app.state.capture_mail();
+    let mut alice = signup(&app, "alice@a.com", None, true).await;
+    let mut bob = signup(&app, "bob@b.com", None, true).await;
+    let vault = e(&mut alice.engine, "create_vault", json!({"name": "Support"}));
+    assert_eq!(app.call("POST", "/vaults", Some(&alice.token), Some(vault.clone())).await.status, StatusCode::OK);
+    sync(&app, &mut alice).await;
+    let vid = vault["id"].as_str().unwrap().to_string();
+    put_item(&app, &mut alice, &vid, login_item("Zoho", "https://zoho.com", "a", "p1", ""), None).await;
+    put_item(&app, &mut alice, &vid, login_item("Mail", "https://mail.com", "a", "p2", ""), None).await;
+    app.state.take_mail();
+
+    // What the web app does after a sync: give shared items a share key, then hand it over.
+    async fn deliver(app: &TestApp, u: &mut User) {
+        let sy = sync(app, u).await;
+        let mut ids: Vec<String> = sy["item_shares"].as_array().unwrap().iter().map(|s| s["item_id"].as_str().unwrap().to_string()).collect();
+        ids.sort();
+        ids.dedup();
+        for id in ids {
+            let prep = e(&mut u.engine, "share_item_prepare", json!({"item_id": id}));
+            if !prep["item"].is_null() {
+                let r = app.call("PUT", &format!("/items/{id}"), Some(&u.token), Some(prep["item"].clone())).await;
+                assert_eq!(r.status, StatusCode::OK, "prepare: {}", r.body);
+            }
+        }
+        sync(app, u).await;
+        complete_pending(app, u).await;
+    }
+
+    assert_eq!(app.call("POST", &format!("/vaults/{vid}/shares"), Some(&bob.token), Some(json!({"email": "x@y.com", "role": "viewer"}))).await.status, StatusCode::NOT_FOUND);
+    let r = app.call("POST", &format!("/vaults/{vid}/shares"), Some(&alice.token), Some(json!({"email": "bob@b.com", "role": "viewer"}))).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["has_account"], true);
+    let share_id = r.body["id"].as_str().unwrap().to_string();
+    let mail = app.state.take_mail();
+    assert_eq!(mail.len(), 1, "one email for the project, not one per item: {mail:?}");
+    deliver(&app, &mut alice).await;
+    let sy = sync(&app, &mut alice).await;
+    assert_eq!(sy["vault_shares"].as_array().unwrap().len(), 1);
+    sync(&app, &mut bob).await;
+    let mut got = titles(&mut bob.engine, json!({"shared": "in"}));
+    got.sort();
+    assert_eq!(got, vec!["Mail", "Zoho"]);
+
+    // An item added later is shared too.
+    put_item(&app, &mut alice, &vid, login_item("Server", "https://srv.com", "a", "p3", ""), None).await;
+    deliver(&app, &mut alice).await;
+    sync(&app, &mut bob).await;
+    assert_eq!(titles(&mut bob.engine, json!({"shared": "in"})).len(), 3);
+
+    // Taking the project away takes all of it away.
+    assert_eq!(app.call("DELETE", &format!("/vaults/{vid}/shares/{share_id}"), Some(&alice.token), None).await.status, StatusCode::NO_CONTENT);
+    sync(&app, &mut bob).await;
+    assert!(titles(&mut bob.engine, json!({"shared": "in"})).is_empty());
+    assert!(sync(&app, &mut alice).await["vault_shares"].as_array().unwrap().is_empty());
 }
 
 /// An account created while a Secret Key was still part of signing in: it opens the old way

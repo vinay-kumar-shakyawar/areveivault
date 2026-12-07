@@ -83,6 +83,7 @@ pub async fn sync(State(st): State<AppState>, user: AuthUser, Q(q): Q<SyncQuery>
             .await?;
     // Who the items I can see are shared with, and (from any organization) what is shared with me.
     let item_shares = shares::shares_for_vaults(&mut tx, &vault_ids).await?;
+    let vault_shares = shares::vault_shares_for(&mut tx, &vault_ids).await?;
     tx.commit().await?;
     let shared_items = shares::shared_with_me(&st, user.user_id).await?;
 
@@ -109,6 +110,7 @@ pub async fn sync(State(st): State<AppState>, user: AuthUser, Q(q): Q<SyncQuery>
         "items": items.iter().map(item_json).collect::<Vec<_>>(),
         "purged_item_ids": purged.into_iter().map(|p| p.0).collect::<Vec<_>>(),
         "item_shares": item_shares,
+        "vault_shares": vault_shares,
         "shared_items": shared_items,
     })))
 }

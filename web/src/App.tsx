@@ -88,11 +88,11 @@ function JoinTeamDialog() {
         </p>
         <ul className="list-disc space-y-1.5 pl-5">
           <li>Your Personal Vault and everything in it come with you and stay private: nobody in the team can read them.</li>
+          <li>Projects you created come with you too, with their passwords. Their client folders do not: an administrator can put the projects under a client again.</li>
           <li>Items you have shared, and items shared with you, stay as they are.</li>
-          <li>An administrator of the team approves your account before you see the team's projects.</li>
+          <li>An administrator of the team approves your account. Until then you see only your Personal Vault.</li>
           <li>The team's administrators manage its members. They can remove an account from the team, which also closes its access to Arevei Vault.</li>
         </ul>
-        <p>An account that already has other members or projects of its own cannot join another team.</p>
       </div>
     </Modal>
   );

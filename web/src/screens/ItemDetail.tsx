@@ -23,6 +23,7 @@ import {
   api,
   audit,
   ConflictError,
+  copyItemTo,
   copyText,
   engine,
   errorMessage,
@@ -63,6 +64,7 @@ export function ItemDetail({ id, onEdit, onBack, onClosed }: { id: string; onEdi
   const [moveOpen, setMoveOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [copyOpen, setCopyOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -196,7 +198,21 @@ export function ItemDetail({ id, onEdit, onBack, onClosed }: { id: string; onEdi
                   {incoming.role === "editor" ? "You can view and edit it." : "You can view it."} Shared {fmt(incoming.shared_at)}.
                 </div>
               </div>
-              <Button size="sm" disabled={busy} onClick={() => void run(async () => (await leaveSharedItem(incoming.share_id), onClosed()), "Removed from your list")} data-testid="shared-in-leave">
+              <Button size="sm" disabled={busy} onClick={() => setCopyOpen(true)} data-testid="shared-in-copy">
+                Save a copy
+              </Button>
+              <Button
+                size="sm"
+                disabled={busy}
+                title="Takes it off your list only. Nothing is deleted, so it does not go to Trash: the owner still has it and can share it again."
+                onClick={() =>
+                  void run(
+                    async () => (await leaveSharedItem(incoming.share_id), onClosed()),
+                    "Removed from your list. Nothing was deleted: the owner still has the item and can share it with you again.",
+                  )
+                }
+                data-testid="shared-in-leave"
+              >
                 Remove from my list
               </Button>
             </section>
@@ -373,6 +389,20 @@ export function ItemDetail({ id, onEdit, onBack, onClosed }: { id: string; onEdi
         <SharePanel itemId={d.id} shares={shares} />
       </Modal>
 
+      <Modal open={copyOpen} onClose={() => setCopyOpen(false)} title="Save a copy to my vault">
+        <MoveForm
+          vaults={(vaultList?.vaults ?? []).filter((v) => v.unlocked && v.role !== "read_only")}
+          note="A copy of this item is added to the vault or project you choose. It is yours: later changes by the owner do not reach the copy. Attached files are not copied."
+          action="Save copy"
+          onMove={(to) =>
+            void run(async () => {
+              await copyItemTo(d.id, to);
+              setCopyOpen(false);
+            }, "Copy saved")
+          }
+        />
+      </Modal>
+
       <Modal open={moveOpen} onClose={() => setMoveOpen(false)} title="Move item">
         <MoveForm
           vaults={writable}
@@ -507,12 +537,12 @@ function ExpiryNote({ date }: { date: string }) {
   return <Status tone="neutral">Expires {date}</Status>;
 }
 
-function MoveForm({ vaults, onMove }: { vaults: VaultSummary[]; onMove: (id: string) => void }) {
+export function MoveForm({ vaults, onMove, note, action }: { vaults: VaultSummary[]; onMove: (id: string) => void; note?: string; action?: string }) {
   const [to, setTo] = useState(vaults[0]?.id ?? "");
   if (!vaults.length) return <p className="text-[13px] text-muted">There are no other vaults you can write to.</p>;
   return (
     <div className="space-y-4">
-      <p className="text-[13px] text-muted">The item is re-encrypted with the destination vault's key. Members of the current vault lose access to it.</p>
+      <p className="text-[13px] text-muted">{note ?? "The item is re-encrypted with the destination vault's key. Members of the current vault lose access to it."}</p>
       <Select value={to} onChange={(e) => setTo(e.target.value)} aria-label="Destination vault">
         {vaults.map((v) => (
           <option key={v.id} value={v.id}>
@@ -521,7 +551,7 @@ function MoveForm({ vaults, onMove }: { vaults: VaultSummary[]; onMove: (id: str
         ))}
       </Select>
       <Button variant="primary" block onClick={() => onMove(to)}>
-        Move
+        {action ?? "Move"}
       </Button>
     </div>
   );

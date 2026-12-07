@@ -146,18 +146,17 @@ pub async fn accept_invite(State(st): State<AppState>, user: AuthUser, meta: Req
     let rev_second = bump_revision(&mut tx, second).await?;
     let rev = if first == new_org { rev_first } else { rev_second };
 
-    let (team,): (i64,) = sqlx::query_as(
-        "SELECT (SELECT count(*) FROM org_memberships WHERE org_id = $1 AND user_id <> $2 AND status <> 'disabled')
-              + (SELECT count(*) FROM vaults WHERE org_id = $1 AND kind = 'project')
-              + (SELECT count(*) FROM clients WHERE org_id = $1)",
-    )
-    .bind(old_org)
-    .bind(me)
-    .fetch_one(&mut *tx)
-    .await?;
-    if team > 0 {
+    // Alone in its organization, the account takes everything it has along. With other
+    // members it is their team too, and stays.
+    let (others,): (i64,) =
+        sqlx::query_as("SELECT count(*) FROM org_memberships WHERE org_id = $1 AND user_id <> $2 AND status <> 'disabled'")
+            .bind(old_org)
+            .bind(me)
+            .fetch_one(&mut *tx)
+            .await?;
+    if others > 0 {
         return Err(AppError::conflict(
-            "This account runs a team of its own (it has members, clients or projects), so it cannot join another one. Use a different email address for the invitation, or ask them to share single items with you instead.",
+            "This account's own team has other members, so it cannot join another team. Ask the inviter to share the project with you instead: that works without joining.",
         ));
     }
 
@@ -172,20 +171,42 @@ pub async fn accept_invite(State(st): State<AppState>, user: AuthUser, meta: Req
     .bind(now)
     .execute(&mut *tx)
     .await?;
-    // The personal vault (its id is the user's id) and everything that hangs off it.
-    sqlx::query("UPDATE vaults SET org_id = $2, revision = $3 WHERE id = $1 AND kind = 'personal'").bind(me).bind(new_org).bind(rev).execute(&mut *tx).await?;
-    sqlx::query("UPDATE items SET org_id = $2, revision = $3 WHERE vault_id = $1").bind(me).bind(new_org).bind(rev).execute(&mut *tx).await?;
-    sqlx::query("UPDATE item_tombstones SET org_id = $2, revision = $3 WHERE vault_id = $1").bind(me).bind(new_org).bind(rev).execute(&mut *tx).await?;
-    sqlx::query("UPDATE item_shares SET org_id = $2 WHERE item_id IN (SELECT id FROM items WHERE vault_id = $1)").bind(me).bind(new_org).execute(&mut *tx).await?;
-    let files: Vec<(Uuid,)> = sqlx::query_as(
-        "UPDATE attachments SET org_id = $2 WHERE item_id IN (SELECT id FROM items WHERE vault_id = $1) RETURNING id",
+    // The personal vault (its id is the user's id) and the account's own projects, with
+    // everything that hangs off them. Projects arrive without a client folder (client names
+    // are encrypted for the organization left behind) and without the old admin escrow.
+    let vaults: Vec<(Uuid,)> = sqlx::query_as(
+        "UPDATE vaults SET org_id = $3, revision = $4, client_id = NULL, admin_wrapped_key = NULL
+         WHERE org_id = $1 AND (kind = 'project' OR id = $2) RETURNING id",
     )
+    .bind(old_org)
     .bind(me)
+    .bind(new_org)
+    .bind(rev)
+    .fetch_all(&mut *tx)
+    .await?;
+    let vaults: Vec<Uuid> = vaults.into_iter().map(|v| v.0).collect();
+    let keyrings: Vec<String> = vaults.iter().map(Uuid::to_string).collect();
+    sqlx::query("UPDATE items SET org_id = $2, revision = $3 WHERE vault_id = ANY($1)").bind(&vaults).bind(new_org).bind(rev).execute(&mut *tx).await?;
+    sqlx::query("UPDATE item_tombstones SET org_id = $2, revision = $3 WHERE vault_id = ANY($1)").bind(&vaults).bind(new_org).bind(rev).execute(&mut *tx).await?;
+    sqlx::query("UPDATE item_shares SET org_id = $2 WHERE item_id IN (SELECT id FROM items WHERE vault_id = ANY($1))").bind(&vaults).bind(new_org).execute(&mut *tx).await?;
+    sqlx::query("UPDATE vault_shares SET org_id = $2 WHERE vault_id = ANY($1)").bind(&vaults).bind(new_org).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM vault_permissions WHERE vault_id = ANY($1) AND user_id <> $2").bind(&vaults).bind(me).execute(&mut *tx).await?;
+    sqlx::query("UPDATE vault_permissions SET org_id = $2 WHERE vault_id = ANY($1)").bind(&vaults).bind(new_org).execute(&mut *tx).await?;
+    // Keys: the account keeps its own keys to the vaults that move; everything else belonged
+    // to the organization left behind.
+    sqlx::query("DELETE FROM key_grants WHERE (recipient_id = $1 AND NOT (keyring_id = ANY($2))) OR (keyring_id = ANY($2) AND recipient_id <> $1)")
+        .bind(me)
+        .bind(&keyrings)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE key_grants SET org_id = $2 WHERE recipient_id = $1").bind(me).bind(new_org).execute(&mut *tx).await?;
+    let files: Vec<(Uuid,)> = sqlx::query_as(
+        "UPDATE attachments SET org_id = $2 WHERE item_id IN (SELECT id FROM items WHERE vault_id = ANY($1)) RETURNING id",
+    )
+    .bind(&vaults)
     .bind(new_org)
     .fetch_all(&mut *tx)
     .await?;
-    // Keys of the organization left behind.
-    sqlx::query("DELETE FROM key_grants WHERE recipient_id = $1").bind(me).execute(&mut *tx).await?;
     sqlx::query("UPDATE invites SET used_at = $2, used_by = $3 WHERE id = $1").bind(invite_id).bind(now).bind(me).execute(&mut *tx).await?;
     let actor = Actor { org_id: new_org, user_id: Some(me), device_id: Some(user.device_id), ip: meta.ip.clone(), user_agent: meta.user_agent.clone() };
     audit::record(&mut tx, &st, &actor, Event::new("member_join", "user", me)).await?;

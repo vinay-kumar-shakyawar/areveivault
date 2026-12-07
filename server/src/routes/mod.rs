@@ -87,6 +87,8 @@ pub fn router(state: AppState) -> Router {
         // sharing single items by email
         .route("/items/{id}/shares", post(shares::create_share))
         .route("/items/{id}/shares/{share_id}", put(shares::update_share).delete(shares::delete_share))
+        .route("/vaults/{id}/shares", post(shares::create_vault_share))
+        .route("/vaults/{id}/shares/{share_id}", delete(shares::delete_vault_share))
         .route("/shared/claim", post(shares::claim))
         .route("/shared/items/{id}", put(shares::put_shared_item))
         .route("/shared/{share_id}", delete(shares::leave_share))

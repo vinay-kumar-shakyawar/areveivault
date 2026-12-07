@@ -286,6 +286,8 @@ pub async fn confirm_totp(State(st): State<AppState>, meta: ReqMeta, Body(r): Bo
         .bind(now)
         .execute(&mut *tx)
         .await?;
+    // Items shared with this address before it had an account are waiting for it.
+    let sharers = super::shares::attach_pending(&mut tx, user_id, &email, now).await?;
     if mode == "invite" {
         sqlx::query("UPDATE invites SET used_by = $2 WHERE id = $1")
             .bind(parse_uuid(p["invite_id"].as_str().unwrap_or_default())?)
@@ -348,6 +350,8 @@ pub async fn confirm_totp(State(st): State<AppState>, meta: ReqMeta, Body(r): Bo
     let actor = Actor { org_id, user_id: Some(user_id), device_id: None, ip: meta.ip.clone(), user_agent: meta.user_agent.clone() };
     audit::record(&mut tx, &st, &actor, Event::new("account_created", "user", user_id)).await?;
     tx.commit().await?;
+    // Whoever shared something with this address can hand over its key now.
+    super::nudge_orgs(&st, &sharers).await?;
     st.publish(org_id, rev);
     signup_emails(&st, &email, mode);
 

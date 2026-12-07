@@ -85,6 +85,8 @@ pub async fn put_item(
     }
 
     let existing = fetch_item(&mut tx, id, true).await?;
+    // New in this vault (created here or moved in): the vault's project shares apply to it.
+    let entering = existing.as_ref().is_none_or(|c| c.1 != r.vault_id);
     let (event, created_at, created_by) = match (&existing, r.expected_version) {
         (None, None) => {
             if r.version != 1 {
@@ -171,6 +173,9 @@ pub async fn put_item(
             check_share_grant(&sg.grant, id, r.share_key_version, recipient, user.user_id)?;
             store_share_grant(&mut tx, sg.share_id, &sg.grant, user.user_id).await?;
         }
+    }
+    if entering {
+        super::shares::apply_vault_shares(&mut tx, id, r.vault_id, now).await?;
     }
     let shared_with = if row.13 > 0 { share_recipient_orgs(&mut tx, id, user.org_id).await? } else { vec![] };
     audit::record(&mut tx, &st, &Actor::from(&user, &meta), Event::new(event, "item", id).vault(r.vault_id)).await?;
