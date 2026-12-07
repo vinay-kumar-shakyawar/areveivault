@@ -69,9 +69,28 @@ async fn attachment_vault(st: &AppState, user: &AuthUser, id: Uuid, write: bool)
     Ok(())
 }
 
+/// The organization holding an attachment of an item that was shared with the caller.
+async fn shared_attachment_org(st: &AppState, user: &AuthUser, id: Uuid) -> ApiResult<Uuid> {
+    let mut tx = st.system_tx().await?;
+    let row: Option<(Uuid,)> = sqlx::query_as(
+        "SELECT a.org_id FROM attachments a JOIN item_shares s ON s.item_id = a.item_id JOIN items i ON i.id = a.item_id
+         WHERE a.id = $1 AND s.recipient_id = $2 AND s.wrapped IS NOT NULL AND i.deleted_at IS NULL",
+    )
+    .bind(id)
+    .bind(user.user_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    row.map(|r| r.0).ok_or_else(AppError::not_found)
+}
+
 pub async fn get_attachment(State(st): State<AppState>, user: AuthUser, P(id): P<Uuid>) -> ApiResult<Response> {
-    attachment_vault(&st, &user, id, false).await?;
-    let data = tokio::fs::read(attachments_fs::path(&st, user.org_id, id)).await.map_err(|_| AppError::not_found())?;
+    // Through the item's vault, or because the item was shared with the caller.
+    let org_id = match attachment_vault(&st, &user, id, false).await {
+        Ok(()) => user.org_id,
+        Err(_) => shared_attachment_org(&st, &user, id).await?,
+    };
+    let data = tokio::fs::read(attachments_fs::path(&st, org_id, id)).await.map_err(|_| AppError::not_found())?;
     Ok(([(CONTENT_TYPE, "application/octet-stream")], data).into_response())
 }
 

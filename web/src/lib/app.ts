@@ -14,6 +14,8 @@ import {
   nowSecs,
   recoverFinish,
   recoverStart,
+  retireSecretKey,
+  SecretKeyNeededError,
   signup as signupFlow,
   unlockLocal,
   type AccountSecurity,
@@ -52,6 +54,8 @@ export interface AppState {
   warnings: string[];
   /** Backup codes left, recovery code, a waiting reset of two-step verification. Loaded after unlock. */
   security: AccountSecurity | null;
+  /** An invitation link this (already existing) account opened: the user is asked whether to join. */
+  invite: string | null;
 }
 
 export class ConflictError extends Error {
@@ -92,7 +96,7 @@ export const clipboard = new ClipboardManager(browserClipboardDeps());
 export const audit = new AuditQueue(() => (state.phase === "unlocked" ? api : null));
 
 // ---------------- store ----------------
-let state: AppState = { phase: "boot", session: null, sync: null, version: 0, prefs: { favorites: [] }, warnings: [], security: null };
+let state: AppState = { phase: "boot", session: null, sync: null, version: 0, prefs: { favorites: [] }, warnings: [], security: null, invite: null };
 const listeners = new Set<() => void>();
 function set(patch: Partial<AppState>) {
   state = { ...state, ...patch };
@@ -115,6 +119,7 @@ sync.onSynced((r) => {
   if (r.me && state.session && (r.me.role !== state.session.role || r.me.status !== state.session.status)) {
     set({ session: { ...state.session, role: r.me.role as Session["role"], status: r.me.status as Session["status"] } });
   }
+  void completeShares();
 });
 
 export function deviceName(): string {
@@ -139,8 +144,64 @@ async function cacheAccount(session: Session): Promise<void> {
   await accountStore.set({ email: session.email, user_id: session.user_id, keyset });
 }
 
+// ---------------- links opened from an email ----------------
+/**
+ * "Open the shared item" from an email: `/signin#share=<token>`. The token stays in the URL
+ * fragment (never sent to a server, never written to storage) until an account is signed in
+ * and unlocked, then it is spent in `afterUnlock`.
+ */
+function shareLinkToken(): string | null {
+  return /^#share=([A-Za-z0-9._-]{16,200})$/.exec(location.hash)?.[1] ?? null;
+}
+
+/** True while a share link is waiting for a sign-in (the sign-in screen says so). */
+export const hasShareLink = () => !!shareLinkToken();
+
+async function claimShareLink(): Promise<void> {
+  const token = shareLinkToken();
+  if (!token) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  try {
+    await api.claimShare(token);
+    toast.info("The shared item is now under “Shared with me”.", 10_000);
+  } catch (e) {
+    toast.error(e instanceof ApiError && e.message ? e.message : "This sharing link could not be used.");
+  }
+}
+
+/** An account that signed up through the invitation has already joined. */
+let joinedBySignup = false;
+
+function inviteFromUrl(): string | null {
+  const t = new URLSearchParams(location.search).get("invite");
+  return t && /^[A-Za-z0-9._-]{16,200}$/.test(t) ? t : null;
+}
+
+function clearInviteUrl(): void {
+  if (new URLSearchParams(location.search).has("invite")) history.replaceState(null, "", "/");
+}
+
+/** Join the inviting organization with this account. Everything it owns moves along. */
+export async function acceptInvite(): Promise<void> {
+  const token = state.invite;
+  if (!token) return;
+  const r = await api.acceptInvite(token);
+  clearInviteUrl();
+  set({ invite: null, session: state.session ? { ...state.session, org_id: r.org_id, role: r.role as Session["role"], status: r.status as Session["status"] } : null });
+  // A different organization, with its own revisions: read everything again.
+  await sync.sync(true).catch(() => undefined);
+}
+
+export function declineInvite(): void {
+  clearInviteUrl();
+  set({ invite: null });
+}
+
 async function afterUnlock(session: Session): Promise<void> {
-  set({ session, phase: "unlocked" });
+  const invite = joinedBySignup ? null : inviteFromUrl();
+  if (joinedBySignup) clearInviteUrl();
+  set({ session, phase: "unlocked", invite });
+  await claimShareLink();
   try {
     await sync.sync(true);
   } catch (e) {
@@ -160,29 +221,68 @@ export async function signupStart(input: SignupInput): Promise<SignupPending> {
 export async function signupConfirm(pending: SignupPending, email: string, code: string): Promise<void> {
   const res = await api.confirmTotp({ pending_token: pending.pendingToken, code: code.replace(/\s/g, ""), device_name: deviceName() });
   const { session_token: _t, ...session } = res;
-  await cacheAccount(session);
-  if (settings.get().rememberSecretKey) await secretKeyStore.save(email.trim().toLowerCase(), pending.secretKey);
+  void email;
+  joinedBySignup = true;
   await afterUnlock(session);
 }
 
-export async function loginStart(email: string, password: string, secretKey: string) {
-  return loginPassword(engine, api, email, password, secretKey);
+/**
+ * An account from before the Secret Key was retired is signing in with it for the last time.
+ * Kept only between the password step and the moment the account is moved off the key.
+ */
+let legacy: { email: string; password: string; secretKey: string } | null = null;
+/** The last password check involved a Secret Key (for the wording of the error). */
+let usedSecretKey = false;
+
+/**
+ * Password step of sign-in. An older account still needs its Secret Key this once: the one
+ * remembered on this device is used, otherwise `SecretKeyNeededError` asks the user for it.
+ */
+export async function loginStart(email: string, password: string, secretKeyInput?: string) {
+  email = email.trim().toLowerCase();
+  legacy = null;
+  usedSecretKey = !!secretKeyInput?.trim();
+  const secretKey = secretKeyInput?.trim() || (await secretKeyStore.load(email)) || "";
+  const step = await loginPassword(engine, api, email, password, secretKey);
+  usedSecretKey = step.legacy;
+  if (step.legacy) legacy = { email, password, secretKey };
+  return step;
 }
 
 /** `code` is the authenticator's 6-digit code or a backup code. */
-export async function loginMfa(mfaToken: string, code: string, email: string, secretKey: string): Promise<void> {
+export async function loginMfa(mfaToken: string, code: string): Promise<void> {
   const res = await api.verifyMfa({ mfa_token: mfaToken, code: code.replace(/\s/g, ""), device_name: deviceName() });
-  await enterVault(res, email, secretKey);
+  await enterVault(res);
 }
 
 /** The server opened a session: unlock with the keys derived during the password step. */
-export async function enterVault(res: Session & { session_token?: string; backup_codes?: string[] }, email: string, secretKey: string): Promise<void> {
+export async function enterVault(res: Session & { session_token?: string; backup_codes?: string[] }): Promise<void> {
   const { session_token: _t, backup_codes: _b, ...session } = res;
   await completeLogin(engine, api);
+  await dropSecretKey();
   await cacheAccount(session);
-  if (settings.get().rememberSecretKey) await secretKeyStore.save(email.trim().toLowerCase(), secretKey);
-  else await secretKeyStore.clear();
   await afterUnlock(session);
+}
+
+/**
+ * Moves the unlocked account off its Secret Key, if it still has one. A failure changes
+ * nothing: the account keeps working with the key and the next sign-in tries again.
+ */
+async function dropSecretKey(): Promise<void> {
+  const ctx = legacy;
+  legacy = null;
+  if (!ctx) {
+    await secretKeyStore.clear();
+    return;
+  }
+  try {
+    await retireSecretKey(engine, api, ctx.email, ctx.password, ctx.secretKey);
+    await secretKeyStore.clear();
+    toast.info("Your account no longer needs a Secret Key. From now on you sign in with your master password and two-step code.", 12_000);
+  } catch {
+    // Keep the key on this device so the next unlock does not ask for it again.
+    await secretKeyStore.save(ctx.email, ctx.secretKey).catch(() => undefined);
+  }
 }
 
 /** Session valid, keys gone (after lock/reload): derive locally from the keyset. */
@@ -196,26 +296,32 @@ export async function unlock(password: string, secretKeyInput?: string): Promise
     keyset = (await accountStore.get())?.keyset;
   }
   if (!keyset) throw new Error("No account data available on this device. Sign in again.");
-  const secretKey = secretKeyInput || (await secretKeyStore.load(session.email));
-  if (!secretKey) throw new Error("Enter your Secret Key.");
+  // Only a keyset from before the Secret Key was retired still takes one.
+  const isLegacy = keyset.version === 1;
+  const secretKey = isLegacy ? secretKeyInput?.trim() || (await secretKeyStore.load(session.email)) || "" : "";
+  usedSecretKey = isLegacy;
   await unlockLocal(engine, keyset, password, secretKey);
   await accountStore.set({ email: session.email, user_id: session.user_id, keyset });
-  if (secretKeyInput && settings.get().rememberSecretKey) await secretKeyStore.save(session.email, secretKeyInput);
+  if (isLegacy) {
+    legacy = { email: session.email, password, secretKey };
+    await dropSecretKey();
+    await cacheAccount(session).catch(() => undefined);
+  }
   await afterUnlock(session);
 }
 
-/** Re-authenticate an unlocked user (export, reveal Secret Key) by local re-derivation. */
-export async function reauth(password: string): Promise<string> {
+/** Re-authenticate an unlocked user (export) by local re-derivation. */
+export async function reauth(password: string): Promise<void> {
   const session = state.session!;
   const account = await accountStore.get();
-  const secretKey = await secretKeyStore.load(session.email);
-  if (!account || !secretKey) throw new Error("Re-authentication needs the Secret Key remembered on this device.");
+  if (!account) throw new Error("No account data available on this device. Sign in again.");
+  const secretKey = account.keyset?.version === 1 ? await secretKeyStore.load(session.email) : null;
   try {
     await unlockLocal(engine, account.keyset, password, secretKey);
-  } catch {
+  } catch (e) {
+    if (e instanceof SecretKeyNeededError) throw e;
     throw new Error("Incorrect master password.");
   }
-  return secretKey;
 }
 
 // ---------------- account recovery ----------------
@@ -233,19 +339,14 @@ export async function refreshSecurity(): Promise<AccountSecurity | null> {
  * Prove the master password to the server again, for a change that a stolen session alone must
  * not be able to make. Runs the password step of sign-in; the token it yields is the proof.
  */
-export async function passwordProof(password: string, secretKeyInput?: string): Promise<string> {
+export async function passwordProof(password: string): Promise<string> {
   const session = state.session!;
-  const secretKey = secretKeyInput?.trim() || (await secretKeyStore.load(session.email));
-  if (!secretKey) throw new Error("Enter your Secret Key.");
-  const step = await loginPassword(engine, api, session.email, password, secretKey);
+  usedSecretKey = false;
+  const step = await loginPassword(engine, api, session.email, password, await secretKeyStore.load(session.email));
   // The password step left freshly derived keys in the engine; unlocking again consumes them.
   const account = await accountStore.get();
   if (account) await engine.call("unlock", { keyset: account.keyset }).catch(() => undefined);
   return step.mfaToken;
-}
-
-export async function hasRememberedSecretKey(): Promise<boolean> {
-  return state.session ? !!(await secretKeyStore.load(state.session.email)) : false;
 }
 
 /** Create or replace the recovery code. Returns the code, which is shown once and stored nowhere. */
@@ -259,13 +360,12 @@ export function recoveryStart(input: { token: string; recoveryCode: string; code
   return recoverStart(engine, api, input);
 }
 
-/** The new Secret Key is saved: replace the server's copy of the keyset and open the vault. */
+/** Replace the server's copy of the keyset and open the vault. The account comes back without a Secret Key. */
 export async function recoveryFinish(pending: RecoveryPending): Promise<void> {
   const res = await recoverFinish(api, pending, deviceName());
   const { session_token: _t, ...session } = res;
   await cacheAccount(session);
-  if (settings.get().rememberSecretKey) await secretKeyStore.save(session.email, pending.secretKey);
-  else await secretKeyStore.clear();
+  await secretKeyStore.clear();
   await afterUnlock(session);
 }
 
@@ -289,7 +389,7 @@ export async function logout(): Promise<void> {
     /* already signed out */
   }
   await accountStore.clear();
-  if (!settings.get().rememberSecretKey) await secretKeyStore.clear();
+  await secretKeyStore.clear();
   transport?.terminate();
   transport = null;
   location.replace("/");
@@ -329,14 +429,21 @@ export async function refresh(full = false): Promise<void> {
 /** Encrypt + PUT. On 409, re-syncs so the engine holds the latest version, then throws ConflictError. */
 export async function saveItem(vaultId: string, item: Item, itemId?: string | null, newId?: string): Promise<string> {
   const req = await engine.call("encrypt_item", { vault_id: vaultId, item, item_id: itemId ?? null, new_id: newId ?? null, now: nowSecs() });
+  // An item someone shared with me is written through the share, not into a vault of mine.
+  const viaShare = !!req.share_id;
   try {
-    const row = await api.putItem(req);
-    await sync.applyItemRows([row]);
+    if (viaShare) {
+      await api.putSharedItem(req);
+      await sync.sync();
+    } else {
+      const row = await api.putItem(req);
+      await sync.applyItemRows([row]);
+    }
     bump();
     return req.id;
   } catch (e) {
     if (e instanceof ApiError && e.status === 409) {
-      if (e.body?.current) await sync.applyItemRows([e.body.current]);
+      if (e.body?.current && !viaShare) await sync.applyItemRows([e.body.current]);
       else await sync.sync();
       bump();
       throw new ConflictError();
@@ -367,6 +474,80 @@ export async function purgeItem(id: string): Promise<void> {
   await sync.sync();
 }
 
+// ---------------- sharing single items ----------------
+/**
+ * Share one item with someone by email. They get an email saying who shared it; the item's
+ * key reaches them here if they already have a verified account, or once they accept the link.
+ */
+export async function shareItem(itemId: string, email: string, role: "viewer" | "editor"): Promise<void> {
+  const prep = await engine.call<{ item: any | null }>("share_item_prepare", { item_id: itemId });
+  if (prep.item) await sync.applyItemRows([await api.putItem(prep.item)]);
+  await api.createShare(itemId, email.trim().toLowerCase(), role);
+  await sync.sync(); // hands over the key when the recipient can already receive it
+}
+
+export async function setShareRole(itemId: string, shareId: string, role: "viewer" | "editor"): Promise<void> {
+  await api.updateShare(itemId, shareId, { role });
+  await sync.sync();
+}
+
+/**
+ * Stop sharing with one person. The server forgets their copy of the key at once; the item
+ * then gets a new key, so even a copy they kept opens nothing that is written afterwards.
+ */
+export async function unshareItem(itemId: string, shareId: string): Promise<void> {
+  await api.deleteShare(itemId, shareId);
+  await sync.sync();
+  const detail = await engine.call<{ shares: { id: string; recipient_id: string | null; public_keys: unknown }[] }>("get_item", { id: itemId });
+  const recipients = detail.shares
+    .filter((s) => s.id !== shareId && s.recipient_id && s.public_keys)
+    .map((s) => ({ share_id: s.id, user_id: s.recipient_id, public_keys: s.public_keys }));
+  const req = await engine.call("rotate_item_share", { item_id: itemId, recipients });
+  await sync.applyItemRows([await api.putItem(req)]);
+  await sync.sync();
+}
+
+/** Remove an item that was shared with me from my own list. */
+export async function leaveSharedItem(shareId: string): Promise<void> {
+  await api.leaveShare(shareId);
+  await sync.sync();
+}
+
+/** Shares whose key delivery was tried in this session, so a refusal is not retried in a loop. */
+const triedShares = new Set<string>();
+let completingShares = false;
+
+/**
+ * After every sync: people who accepted a share (or created their account) since I shared an
+ * item now have a public key, so the item's key can be sealed to them.
+ */
+async function completeShares(): Promise<void> {
+  if (completingShares || state.phase !== "unlocked") return;
+  completingShares = true;
+  try {
+    const res = await engine.call<unknown>("pending_item_shares", {});
+    const pending = (Array.isArray(res) ? res : []) as { item_id: string; share_id: string; user_id: string; public_keys: unknown }[];
+    for (const id of [...triedShares]) if (!pending.some((p) => p.share_id === id)) triedShares.delete(id);
+    let done = 0;
+    for (const p of pending) {
+      if (triedShares.has(p.share_id)) continue;
+      triedShares.add(p.share_id);
+      try {
+        const grant = await engine.call<any>("grant_item_share", { item_id: p.item_id, user_id: p.user_id, public_keys: p.public_keys });
+        await api.updateShare(p.item_id, p.share_id, { grant });
+        done++;
+      } catch {
+        /* tried again after the next unlock */
+      }
+    }
+    if (done) await sync.sync().catch(() => undefined);
+  } catch {
+    /* locked meanwhile */
+  } finally {
+    completingShares = false;
+  }
+}
+
 export async function copyText(text: string, label: string, audited?: { itemId: string; vaultId: string; kind?: "item_copy" | "totp_copy" }): Promise<void> {
   try {
     await clipboard.copy(text, label, settings.get().clipboardSeconds);
@@ -384,7 +565,7 @@ export function errorMessage(e: unknown): string {
     return e.message || `Request failed (${e.status})`;
   }
   if (e instanceof Error) {
-    if (/decryption failed|Opaque|authentication protocol/i.test(e.message)) return "Incorrect master password or Secret Key.";
+    if (/decryption failed|Opaque|authentication protocol/i.test(e.message)) return usedSecretKey ? "Incorrect master password or Secret Key." : "Incorrect master password.";
     return e.message;
   }
   return "Something went wrong.";

@@ -24,6 +24,8 @@ export function ItemEditor({ target, onClose, onSaved }: { target: EditorTarget;
   const [vaultId, setVaultId] = useState<string>("");
   const [item, setItem] = useState<Item | null>(null);
   const [itemId, setItemId] = useState<string | null>(null);
+  /** Editing an item someone shared with me: it stays in their vault, and files can't be added. */
+  const [sharedIn, setSharedIn] = useState(false);
   const [notesMd, setNotesMd] = useState("");
   const [tagsText, setTagsText] = useState("");
   const [codesText, setCodesText] = useState("");
@@ -45,6 +47,7 @@ export function ItemEditor({ target, onClose, onSaved }: { target: EditorTarget;
         setItem(structuredClone(d.item));
         setItemId(d.id);
         setVaultId(d.vault_id);
+        setSharedIn(!!d.shared_in);
         setNotesMd(notesToMarkdown(d.item.notes));
         setTagsText((d.item.tags ?? []).join(", "));
         if (d.item.data.type === "recovery_codes") setCodesText((d.item.data.codes as any[]).map((c) => c.code).join("\n"));
@@ -235,8 +238,9 @@ export function ItemEditor({ target, onClose, onSaved }: { target: EditorTarget;
             <Field label="Title" htmlFor="f-title">
               <Input id="f-title" autoFocus value={item.title} onChange={(e) => setItem({ ...item, title: e.target.value })} data-testid="edit-title" />
             </Field>
-            <Field label="Vault" htmlFor="f-vault" hint={target.mode === "edit" ? "Use Move to change vaults." : undefined}>
+            <Field label="Vault" htmlFor="f-vault" hint={sharedIn ? "This item belongs to the person who shared it." : target.mode === "edit" ? "Use Move to change vaults." : undefined}>
               <Select id="f-vault" value={vaultId} disabled={target.mode === "edit"} onChange={(e) => setVaultId(e.target.value)} data-testid="edit-vault">
+                {sharedIn ? <option value={vaultId}>Shared with me</option> : null}
                 {vaults.map((v) => (
                   <option key={v.id} value={v.id}>
                     {v.client_name ? `${v.client_name} / ${v.name}` : v.name}
@@ -420,9 +424,13 @@ export function ItemEditor({ target, onClose, onSaved }: { target: EditorTarget;
                 </IconButton>
               </div>
             ))}
-            <Button size="sm" onClick={() => fileRef.current?.click()}>
-              <Plus aria-hidden /> Attach file
-            </Button>
+            {sharedIn ? (
+              <div className="text-[12px] text-muted">Only the owner can add files to a shared item.</div>
+            ) : (
+              <Button size="sm" onClick={() => fileRef.current?.click()}>
+                <Plus aria-hidden /> Attach file
+              </Button>
+            )}
             <input
               ref={fileRef}
               type="file"

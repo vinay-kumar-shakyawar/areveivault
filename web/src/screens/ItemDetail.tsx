@@ -9,12 +9,15 @@ import {
   Paperclip,
   Pencil,
   RotateCcw,
+  Share2,
   Star,
   Trash2,
+  Users,
+  X,
   XCircle,
 } from "lucide-react";
 import type { ItemDetail as Detail, VaultSummary } from "@arevei/client";
-import { Avatar, Badge, Button, IconButton, Modal, Select, Status } from "@arevei/ui";
+import { Avatar, Badge, Button, Field, IconButton, Input, Modal, Select, Status } from "@arevei/ui";
 import { TotpRow, ValueRow, type AuditCtx } from "../components/Secret";
 import {
   api,
@@ -23,12 +26,16 @@ import {
   copyText,
   engine,
   errorMessage,
+  leaveSharedItem,
   moveItem,
   purgeItem,
   restoreItem,
   saveItem,
+  setShareRole,
+  shareItem,
   toggleFavorite,
   trashItem,
+  unshareItem,
   useApp,
 } from "../lib/app";
 import { downloadBytes } from "../lib/emergencyKit";
@@ -55,6 +62,7 @@ export function ItemDetail({ id, onEdit, onBack, onClosed }: { id: string; onEdi
   const { data: vaultList } = useEngine<{ vaults: VaultSummary[] }>("list_vaults", {});
   const [moveOpen, setMoveOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -74,6 +82,9 @@ export function ItemDetail({ id, onEdit, onBack, onClosed }: { id: string; onEdi
   const copyOnly = d.copy_only;
   const trashed = d.deleted_at !== null;
   const favorite = prefs.favorites.includes(d.id);
+  /** Set when the item is someone else's, shared with me. It stays in their vault. */
+  const incoming = d.shared_in;
+  const shares = d.shares ?? [];
 
   const run = async (fn: () => Promise<void>, ok?: string) => {
     setBusy(true);
@@ -117,7 +128,7 @@ export function ItemDetail({ id, onEdit, onBack, onClosed }: { id: string; onEdi
             <IconButton label={favorite ? "Remove from favorites" : "Add to favorites"} active={favorite} onClick={() => void run(() => toggleFavorite(d.id))}>
               <Star aria-hidden fill={favorite ? "currentColor" : "none"} />
             </IconButton>
-            {!readOnly ? (
+            {!readOnly && !incoming ? (
               <>
                 <IconButton label="Move to another vault" onClick={() => setMoveOpen(true)}>
                   <FolderInput aria-hidden />
@@ -125,13 +136,20 @@ export function ItemDetail({ id, onEdit, onBack, onClosed }: { id: string; onEdi
                 <IconButton label="Move to Trash" onClick={() => void run(async () => (await trashItem(d.id), onClosed()), "Moved to Trash")} data-testid="item-trash">
                   <Trash2 aria-hidden />
                 </IconButton>
-                <Button size="sm" onClick={onEdit} data-testid="item-edit">
-                  <Pencil aria-hidden /> Edit
-                </Button>
               </>
             ) : null}
+            {d.can_share ? (
+              <Button size="sm" onClick={() => setShareOpen(true)} data-testid="item-share">
+                <Share2 aria-hidden /> Share{shares.length ? ` (${shares.length})` : ""}
+              </Button>
+            ) : null}
+            {!readOnly ? (
+              <Button size="sm" onClick={onEdit} data-testid="item-edit">
+                <Pencil aria-hidden /> Edit
+              </Button>
+            ) : null}
           </>
-        ) : !readOnly ? (
+        ) : !readOnly && !incoming ? (
           <>
             <Button size="sm" onClick={() => void run(() => restoreItem(d.id), "Restored")} disabled={busy} data-testid="item-restore">
               <RotateCcw aria-hidden /> Restore
@@ -156,14 +174,61 @@ export function ItemDetail({ id, onEdit, onBack, onClosed }: { id: string; onEdi
                   <T.icon className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden /> {T.label}
                 </span>
                 <span>·</span>
-                <span>{vault ? (vault.client_name ? `${vault.client_name} / ${vault.name}` : vault.name) : ""}</span>
+                <span>{incoming ? "Shared with me" : vault ? (vault.client_name ? `${vault.client_name} / ${vault.name}` : vault.name) : ""}</span>
                 {copyOnly ? <Badge>Copy only</Badge> : null}
-                {readOnly ? <Badge>Read only</Badge> : null}
+                {readOnly ? <Badge>{incoming ? "Can view" : "Read only"}</Badge> : null}
+                {incoming && !readOnly ? <Badge>Can edit</Badge> : null}
+                {!incoming && shares.length ? <Badge>Shared with {shares.length}</Badge> : null}
               </div>
             </div>
           </div>
 
           {trashed ? <Status tone="warning">In Trash since {fmt(d.deleted_at)}. Restore it to use it again.</Status> : null}
+
+          {incoming ? (
+            <section className="av-card flex flex-wrap items-center gap-3 px-4 py-3" data-testid="shared-in-note">
+              <Users className="h-4 w-4 flex-none text-muted" strokeWidth={1.5} aria-hidden />
+              <div className="min-w-0 flex-1 text-[13px]">
+                <div>
+                  Shared with you by <strong data-testid="shared-in-by">{incoming.shared_by}</strong>
+                </div>
+                <div className="text-[12px] text-muted">
+                  {incoming.role === "editor" ? "You can view and edit it." : "You can view it."} Shared {fmt(incoming.shared_at)}.
+                </div>
+              </div>
+              <Button size="sm" disabled={busy} onClick={() => void run(async () => (await leaveSharedItem(incoming.share_id), onClosed()), "Removed from your list")} data-testid="shared-in-leave">
+                Remove from my list
+              </Button>
+            </section>
+          ) : null}
+
+          {!incoming && shares.length ? (
+            <section className="av-card overflow-hidden" data-testid="shared-with">
+              <div className="flex items-center gap-2 border-b border-line px-4 py-2 text-[12px] text-muted">
+                <Users className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden />
+                Shared with {shares.length} {shares.length === 1 ? "person" : "people"}
+                <span className="flex-1" />
+                {d.can_share ? (
+                  <button className="underline underline-offset-2 hover:text-fg" onClick={() => setShareOpen(true)}>
+                    Manage
+                  </button>
+                ) : null}
+              </div>
+              {shares.map((sh) => (
+                <div key={sh.id} className="flex items-center gap-3 border-b border-line px-4 py-2.5 last:border-b-0">
+                  <Avatar name={sh.recipient_email} size={28} />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13px]">{sh.recipient_email}</div>
+                    <div className="truncate text-[12px] text-muted">
+                      {shareStatus(sh)}
+                      {sh.shared_by ? ` · shared by ${sh.shared_by}` : ""} · {fmt(sh.created_at)}
+                    </div>
+                  </div>
+                  <Badge>{sh.role === "editor" ? "Can edit" : "Can view"}</Badge>
+                </div>
+              ))}
+            </section>
+          ) : null}
 
           <section className="av-card overflow-hidden">
             {T.fields.map((f) => {
@@ -304,6 +369,10 @@ export function ItemDetail({ id, onEdit, onBack, onClosed }: { id: string; onEdi
         </div>
       </div>
 
+      <Modal open={shareOpen} onClose={() => setShareOpen(false)} title={`Share “${it.title}”`} testId="share-dialog">
+        <SharePanel itemId={d.id} shares={shares} />
+      </Modal>
+
       <Modal open={moveOpen} onClose={() => setMoveOpen(false)} title="Move item">
         <MoveForm
           vaults={writable}
@@ -315,6 +384,109 @@ export function ItemDetail({ id, onEdit, onBack, onClosed }: { id: string; onEdi
           }
         />
       </Modal>
+    </div>
+  );
+}
+
+type Share = Detail["shares"][number];
+
+/** Where a share stands, in the sharer's words. */
+function shareStatus(sh: Share): string {
+  if (!sh.recipient_id) return "Email sent, waiting for them to accept";
+  return sh.key_version > 0 ? "Has access" : "Accepted, access is being set up";
+}
+
+/** Who can open this one item, Google-Drive style: add people by email, change or remove access. */
+function SharePanel({ itemId, shares }: { itemId: string; shares: Share[] }) {
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState<"viewer" | "editor">("viewer");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const run = async (fn: () => Promise<void>, ok?: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+      if (ok) toast.success(ok);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <form
+        className="space-y-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const to = email.trim().toLowerCase();
+          void run(async () => {
+            await shareItem(itemId, to, role);
+            setEmail("");
+          }, `Shared with ${to}. We sent them an email.`);
+        }}
+        data-testid="share-form"
+      >
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+          <div className="flex-1">
+            <Field label="Email address" htmlFor="share-email">
+              <Input id="share-email" type="email" required autoComplete="off" placeholder="name@example.com" value={email} onChange={(e) => setEmail(e.target.value)} data-testid="share-email" />
+            </Field>
+          </div>
+          <Field label="Access" htmlFor="share-role">
+            <Select id="share-role" value={role} onChange={(e) => setRole(e.target.value as "viewer" | "editor")} data-testid="share-role">
+              <option value="viewer">Can view</option>
+              <option value="editor">Can edit</option>
+            </Select>
+          </Field>
+          <Button type="submit" variant="primary" loading={busy} data-testid="share-submit">
+            Share
+          </Button>
+        </div>
+        <p className="text-[12px] text-muted">
+          Only this item is shared, not the vault it is in. They get an email saying you shared it. Someone without an Arevei Vault account can create one with that address to open it.
+        </p>
+        {error ? <Status tone="danger">{error}</Status> : null}
+      </form>
+
+      <div>
+        <div className="mb-2 text-[12px] font-semibold uppercase tracking-wider text-muted">People with access</div>
+        {shares.length === 0 ? <div className="text-[13px] text-muted">Only you and the members of its vault.</div> : null}
+        <div className="divide-y divide-line">
+          {shares.map((sh) => (
+            <div key={sh.id} className="flex items-center gap-3 py-2.5" data-testid="share-row" data-share-email={sh.recipient_email}>
+              <Avatar name={sh.recipient_email} size={28} />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[13px]">{sh.recipient_email}</div>
+                <div className="truncate text-[12px] text-muted">
+                  {shareStatus(sh)}
+                  {sh.shared_by ? ` · shared by ${sh.shared_by}` : ""}
+                </div>
+              </div>
+              <Select
+                aria-label={`Access for ${sh.recipient_email}`}
+                value={sh.role}
+                disabled={busy}
+                onChange={(e) => void run(() => setShareRole(itemId, sh.id, e.target.value as "viewer" | "editor"), "Access updated")}
+              >
+                <option value="viewer">Can view</option>
+                <option value="editor">Can edit</option>
+              </Select>
+              <IconButton label={`Stop sharing with ${sh.recipient_email}`} disabled={busy} onClick={() => void run(() => unshareItem(itemId, sh.id), "Access removed")} data-testid="share-remove">
+                <X aria-hidden />
+              </IconButton>
+            </div>
+          ))}
+        </div>
+        {shares.length ? (
+          <p className="mt-3 text-[12px] text-muted">
+            Removing someone stops them from opening the item from now on. If it holds a password they have already seen, change that password too.
+          </p>
+        ) : null}
+      </div>
     </div>
   );
 }

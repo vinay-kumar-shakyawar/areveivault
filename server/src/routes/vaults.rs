@@ -286,6 +286,9 @@ pub struct RotateItem {
     version: i64,
     key_version: i32,
     wrapped_key: String,
+    /// Shared items: the vault key wraps their share key, so that is what gets re-wrapped.
+    #[serde(default)]
+    share_key: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -313,18 +316,22 @@ pub async fn rotate(State(st): State<AppState>, user: AuthUser, meta: ReqMeta, P
         return Err(AppError::conflict("key_version must be the current version + 1"));
     }
 
-    let existing: Vec<(Uuid, i64)> = sqlx::query_as("SELECT id, version FROM items WHERE vault_id = $1 FOR UPDATE").bind(id).fetch_all(&mut *tx).await?;
+    let existing: Vec<(Uuid, i64, i32)> =
+        sqlx::query_as("SELECT id, version, share_key_version FROM items WHERE vault_id = $1 FOR UPDATE").bind(id).fetch_all(&mut *tx).await?;
     let submitted: HashSet<Uuid> = r.items.iter().map(|i| i.id).collect();
-    if submitted.len() != r.items.len() || submitted.len() != existing.len() || existing.iter().any(|(i, _)| !submitted.contains(i)) {
+    if submitted.len() != r.items.len() || submitted.len() != existing.len() || existing.iter().any(|(i, _, _)| !submitted.contains(i)) {
         return Err(AppError::conflict("items must cover every item in the vault exactly once; sync and retry"));
     }
     for it in &r.items {
-        let cur_version = existing.iter().find(|(i, _)| *i == it.id).map(|(_, v)| *v).unwrap();
+        let (cur_version, shared) = existing.iter().find(|(i, _, _)| *i == it.id).map(|(_, v, s)| (*v, *s > 0)).unwrap();
         if it.version != cur_version {
             return Err(AppError::conflict("an item changed during rotation; sync and retry"));
         }
-        if it.key_version != r.key_version || it.wrapped_key.len() > 1024 {
+        if it.key_version != r.key_version || it.wrapped_key.len() > 1024 || it.share_key.as_ref().is_some_and(|k| k.len() > 1024) {
             return Err(AppError::bad_request("invalid rotated item"));
+        }
+        if shared != it.share_key.is_some() {
+            return Err(AppError::conflict("an item's sharing changed during rotation; sync and retry"));
         }
     }
     for g in &r.grants {
@@ -340,11 +347,12 @@ pub async fn rotate(State(st): State<AppState>, user: AuthUser, meta: ReqMeta, P
 
     let rev = bump_revision(&mut tx, user.org_id).await?;
     for it in &r.items {
-        sqlx::query("UPDATE items SET key_version = $2, wrapped_key = $3, revision = $4 WHERE id = $1")
+        sqlx::query("UPDATE items SET key_version = $2, wrapped_key = $3, revision = $4, share_key = COALESCE($5, share_key) WHERE id = $1")
             .bind(it.id)
             .bind(it.key_version)
             .bind(&it.wrapped_key)
             .bind(rev)
+            .bind(&it.share_key)
             .execute(&mut *tx)
             .await?;
     }

@@ -6,7 +6,7 @@ use zeroize::Zeroizing;
 
 use crate::encoding::{b64, unb64, unb64_array, Aad};
 use crate::envelope;
-use crate::kdf::KdfParams;
+use crate::kdf::{KdfParams, KEYSET_PASSWORD_ONLY, KEYSET_TWO_SECRET};
 use crate::keys::SymKey;
 use crate::{share, sign, Error, Result};
 
@@ -37,16 +37,15 @@ pub struct EncryptedKeyset {
     pub public_keys: PublicKeys,
 }
 
-fn ask_aad(user_id: &str, kdf: &KdfParams, salt: &[u8]) -> Vec<u8> {
+fn ask_aad(version: u32, user_id: &str, kdf: &KdfParams, salt: &[u8]) -> Vec<u8> {
     // KDF params and salt are bound here so a server cannot downgrade them (§4.2).
-    Aad::new("keyset-ask")
-        .str(user_id)
-        .u64(kdf.m_kib as u64)
-        .u64(kdf.t as u64)
-        .u64(kdf.p as u64)
-        .part(salt)
-        .bytes()
-        .to_vec()
+    let aad = Aad::new("keyset-ask").str(user_id).u64(kdf.m_kib as u64).u64(kdf.t as u64).u64(kdf.p as u64).part(salt);
+    // Version 1 keysets predate the version being bound; later ones bind it too.
+    if version > KEYSET_TWO_SECRET {
+        aad.u64(version as u64).bytes().to_vec()
+    } else {
+        aad.bytes().to_vec()
+    }
 }
 
 fn private_aad(user_id: &str, public: &PublicKeys) -> Vec<u8> {
@@ -91,14 +90,15 @@ impl UnlockedKeyset {
         v
     }
 
-    pub fn encrypt(&self, auk: &SymKey, kdf: KdfParams, salt: &[u8; 16]) -> EncryptedKeyset {
+    /// `version` says which scheme derived `auk` (`kdf::Derived::keyset_version`).
+    pub fn encrypt(&self, auk: &SymKey, version: u32, kdf: KdfParams, salt: &[u8; 16]) -> EncryptedKeyset {
         let public_keys = self.public_keys();
         EncryptedKeyset {
-            version: 1,
+            version,
             user_id: self.user_id.clone(),
             kdf,
             salt: b64(salt),
-            wrapped_ask: b64(&envelope::seal(auk, self.ask.as_bytes(), &ask_aad(&self.user_id, &kdf, salt))),
+            wrapped_ask: b64(&envelope::seal(auk, self.ask.as_bytes(), &ask_aad(version, &self.user_id, &kdf, salt))),
             private_keys: b64(&envelope::seal(
                 &self.ask,
                 &self.private_bundle(),
@@ -152,8 +152,11 @@ impl EncryptedKeyset {
 
     pub fn decrypt(&self, auk: &SymKey) -> Result<UnlockedKeyset> {
         self.kdf.validate()?;
+        if !(KEYSET_TWO_SECRET..=KEYSET_PASSWORD_ONLY).contains(&self.version) {
+            return Err(Error::Invalid("unsupported keyset version".into()));
+        }
         let salt = self.salt_bytes()?;
-        let ask_bytes = envelope::open(auk, &unb64(&self.wrapped_ask)?, &ask_aad(&self.user_id, &self.kdf, &salt))?;
+        let ask_bytes = envelope::open(auk, &unb64(&self.wrapped_ask)?, &ask_aad(self.version, &self.user_id, &self.kdf, &salt))?;
         self.finish_unlock(SymKey::from_slice(&ask_bytes)?)
     }
 
@@ -186,7 +189,7 @@ mod tests {
     fn roundtrip() {
         let ks = UnlockedKeyset::generate("user-1");
         let auk = SymKey::generate();
-        let enc = ks.encrypt(&auk, KdfParams::DEFAULT, &[9; 16]);
+        let enc = ks.encrypt(&auk, KEYSET_PASSWORD_ONLY, KdfParams::DEFAULT, &[9; 16]);
         let back = enc.decrypt(&auk).unwrap();
         assert_eq!(back.ask, ks.ask);
         assert_eq!(*back.enc_sk, *ks.enc_sk);
@@ -195,11 +198,28 @@ mod tests {
     }
 
     #[test]
+    fn version_is_bound() {
+        let ks = UnlockedKeyset::generate("u");
+        let auk = SymKey::generate();
+        // A keyset from before the Secret Key was retired still opens.
+        let v1 = ks.encrypt(&auk, KEYSET_TWO_SECRET, KdfParams::DEFAULT, &[1; 16]);
+        assert_eq!(v1.version, 1);
+        assert!(v1.decrypt(&auk).is_ok());
+        // The server cannot relabel one scheme as the other.
+        let mut flipped = ks.encrypt(&auk, KEYSET_PASSWORD_ONLY, KdfParams::DEFAULT, &[1; 16]);
+        assert_eq!(flipped.version, 2);
+        flipped.version = KEYSET_TWO_SECRET;
+        assert!(flipped.decrypt(&auk).is_err());
+        flipped.version = 3;
+        assert!(flipped.decrypt(&auk).is_err());
+    }
+
+    #[test]
     fn kdf_downgrade_is_detected() {
         let ks = UnlockedKeyset::generate("u");
         let auk = SymKey::generate();
         let strong = KdfParams { m_kib: 128 * 1024, t: 4, p: 1 };
-        let mut enc = ks.encrypt(&auk, strong, &[1; 16]);
+        let mut enc = ks.encrypt(&auk, KEYSET_PASSWORD_ONLY, strong, &[1; 16]);
         // Server rewrites params to the (still-valid) floor: AAD mismatch.
         enc.kdf = KdfParams::MIN;
         assert!(enc.decrypt(&auk).is_err());
@@ -213,7 +233,7 @@ mod tests {
         let ks = UnlockedKeyset::generate("u");
         let other = UnlockedKeyset::generate("u");
         let auk = SymKey::generate();
-        let mut enc = ks.encrypt(&auk, KdfParams::DEFAULT, &[1; 16]);
+        let mut enc = ks.encrypt(&auk, KEYSET_PASSWORD_ONLY, KdfParams::DEFAULT, &[1; 16]);
         enc.public_keys = other.public_keys();
         assert!(enc.decrypt(&auk).is_err());
     }
@@ -222,7 +242,7 @@ mod tests {
     fn wrapped_ask_and_session_bytes() {
         let ks = UnlockedKeyset::generate("u");
         let auk = SymKey::generate();
-        let enc = ks.encrypt(&auk, KdfParams::DEFAULT, &[1; 16]);
+        let enc = ks.encrypt(&auk, KEYSET_PASSWORD_ONLY, KdfParams::DEFAULT, &[1; 16]);
         let device = SymKey::generate();
         let w = ks.wrap_ask(&device, "passkey:cred-1");
         assert!(enc.decrypt_with_wrapped_ask(&device, &w, "passkey:cred-1").is_ok());

@@ -8,7 +8,7 @@ import { Download, LifeBuoy } from "lucide-react";
 import type { TotpEnrolment } from "@arevei/client";
 import { Button, Field, Input, Modal, Status } from "@arevei/ui";
 import { BackupCodes, formatWhen } from "../components/BackupCodes";
-import { api, errorMessage, hasRememberedSecretKey, newRecoveryCode, passwordProof, refreshSecurity, useApp } from "../lib/app";
+import { api, errorMessage, newRecoveryCode, passwordProof, refreshSecurity, useApp } from "../lib/app";
 import { buildRecoverySheet, downloadBytes } from "../lib/emergencyKit";
 import { QrCode } from "../lib/qr";
 import { toast } from "../lib/toast";
@@ -74,7 +74,7 @@ export function AccountRecoverySection() {
       {reset ? (
         <Row
           label="A reset of two-step verification is waiting"
-          hint={`Takes effect ${reset.effective_at ? formatWhen(reset.effective_at) : "soon"}. If you did not ask for it, cancel it now and tell us: someone knows your master password and Secret Key.`}
+          hint={`Takes effect ${reset.effective_at ? formatWhen(reset.effective_at) : "soon"}. If you did not ask for it, cancel it now and tell us: someone knows your master password.`}
         >
           <Button variant="danger" onClick={() => void cancelMfaReset()} data-testid="mfa-reset-cancel">
             Cancel reset
@@ -130,8 +130,6 @@ export function AccountRecoverySection() {
 
 function ActionModal({ action, email, onClose }: { action: Action | null; email: string; onClose: () => void }) {
   const [pw, setPw] = useState("");
-  const [sk, setSk] = useState("");
-  const [needsKey, setNeedsKey] = useState(false);
   const [enrol, setEnrol] = useState<TotpEnrolment | null>(null);
   const [code, setCode] = useState("");
   const [codes, setCodes] = useState<string[] | null>(null);
@@ -141,13 +139,11 @@ function ActionModal({ action, email, onClose }: { action: Action | null; email:
 
   useEffect(() => {
     setPw("");
-    setSk("");
     setEnrol(null);
     setCode("");
     setCodes(null);
     setRecoveryCode(null);
     setError(null);
-    if (action) void hasRememberedSecretKey().then((has) => setNeedsKey(!has));
   }, [action]);
 
   const run = async (ev: FormEvent, fn: () => Promise<void>) => {
@@ -165,7 +161,7 @@ function ActionModal({ action, email, onClose }: { action: Action | null; email:
 
   const authorize = (ev: FormEvent) =>
     run(ev, async () => {
-      const proof = await passwordProof(pw, needsKey ? sk : undefined);
+      const proof = await passwordProof(pw);
       setPw("");
       if (action === "codes") setCodes((await api.regenerateBackupCodes(proof)).backup_codes);
       else if (action === "totp") setEnrol(await api.totpChangeStart(proof));
@@ -241,11 +237,6 @@ function ActionModal({ action, email, onClose }: { action: Action | null; email:
         <Field label="Master password" htmlFor="ar-pw">
           <Input id="ar-pw" type="password" autoFocus autoComplete="current-password" required value={pw} onChange={(e) => setPw(e.target.value)} data-testid="recovery-password" />
         </Field>
-        {needsKey ? (
-          <Field label="Secret Key" htmlFor="ar-sk" hint="Not remembered on this device.">
-            <Input id="ar-sk" mono autoComplete="off" spellCheck={false} required value={sk} onChange={(e) => setSk(e.target.value)} data-testid="recovery-secret-key" />
-          </Field>
-        ) : null}
         {error ? <Status tone="danger">{error}</Status> : null}
         <Button type="submit" variant="primary" block loading={busy} data-testid="recovery-authorize">
           {busy ? "Checking…" : "Continue"}

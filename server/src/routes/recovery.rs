@@ -1,7 +1,7 @@
 //! Account recovery (architecture §9).
 //!
 //! **Lost authenticator.** Two-step verification only guards the server's door; the vault stays
-//! locked by the master password and Secret Key. So it can be replaced, as long as that is slow
+//! locked by the master password. So it can be replaced, as long as that is slow
 //! and noisy when the usual proof is missing:
 //! - a backup code stands in for the 6-digit code (`mfa::verify`, used by sign-in);
 //! - a signed-in device can move to a new authenticator after proving the master password again;
@@ -11,10 +11,11 @@
 //! **Forgotten master password.** The server never has it and cannot reset it. A user who created
 //! a recovery code keeps a second copy of the ASK here, wrapped by a key derived from that code.
 //! Recovery needs the emailed link, the code's `auth` value and a second factor. The client then
-//! re-wraps the keyset under a new master password and a new Secret Key and registers OPAQUE
+//! re-wraps the keyset under a new master password and registers OPAQUE
 //! again. The server only ever swaps ciphertext for ciphertext of the same identity keys.
 
 use arevei_core::encoding::{b64, unb64};
+use arevei_core::kdf::KEYSET_PASSWORD_ONLY;
 use arevei_core::keyset::EncryptedKeyset;
 use arevei_core::opaque::opaque_ke::{RegistrationRequest, RegistrationUpload, ServerRegistration};
 use arevei_core::opaque::Suite;
@@ -81,7 +82,7 @@ async fn user_email(st: &AppState, user_id: Uuid) -> ApiResult<Option<String>> {
     Ok(row.map(|r| r.0))
 }
 
-/// The `mfa` token issued by `/auth/login/finish` proves the master password and Secret Key
+/// The `mfa` token issued by `/auth/login/finish` proves the master password
 /// (OPAQUE succeeded). A signed-in client runs that exchange again to authorize a sensitive
 /// change, so a stolen session alone cannot make it. Single use.
 async fn require_password_proof(st: &AppState, user: &AuthUser, proof: &str) -> ApiResult<()> {
@@ -260,7 +261,7 @@ pub async fn drop_mfa_reset(st: &AppState, user_id: Uuid, email: &str, meta: &Re
                 &format!("The reset of two-step verification on your Arevei Vault account was cancelled: {reason}."),
                 "Your authenticator app and backup codes work as before.",
                 "",
-                "If you did not ask for the reset in the first place, someone knows your master password and Secret Key. Write to us.",
+                "If you did not ask for the reset in the first place, someone knows your master password. Write to us.",
             ],
         );
     }
@@ -310,14 +311,14 @@ pub async fn mfa_reset_request(State(st): State<AppState>, meta: ReqMeta, Body(r
         &email,
         "Confirm the reset of two-step verification",
         &[
-            "Someone signed in to your Arevei Vault account with your master password and Secret Key and asked to reset two-step verification, because the authenticator app is no longer available.",
+            "Someone signed in to your Arevei Vault account with your master password and asked to reset two-step verification, because the authenticator app is no longer available.",
             "",
             "To go ahead, open this link within 24 hours:",
             &link(&st, "mfa-reset-confirm", &confirm),
             "",
             "The reset then takes effect after 7 days. Until then you can cancel it, and it is cancelled automatically if you sign in with your authenticator app.",
             "",
-            "If this was not you, do not open the link. Someone knows your master password and Secret Key: write to us.",
+            "If this was not you, do not open the link. Someone knows your master password: write to us.",
         ],
     );
     Ok(Json(json!({ "status": "email_sent" })))
@@ -353,7 +354,7 @@ pub async fn mfa_reset_confirm(State(st): State<AppState>, meta: ReqMeta, Body(r
             "Two-step verification will be reset in 7 days",
             &[
                 &format!("The reset of two-step verification on your Arevei Vault account is confirmed. It takes effect on {}.", when(now + MFA_RESET_WAIT)),
-                "After that, sign in with your master password and Secret Key and you will be asked to set up a new authenticator app.",
+                "After that, sign in with your master password and you will be asked to set up a new authenticator app.",
                 "",
                 "To cancel the reset, open this link, or sign in with your authenticator app:",
                 &link(&st, "mfa-reset-cancel", &cancel_token(&st, user_id, requested_at)),
@@ -557,7 +558,7 @@ pub struct RecoveryStartReq {
     auth: String,
     /// Authenticator code or a backup code.
     code: String,
-    /// OPAQUE registration request for the new master password and Secret Key.
+    /// OPAQUE registration request for the new master password.
     registration_request: String,
 }
 
@@ -627,18 +628,7 @@ pub async fn recovery_finish(State(st): State<AppState>, meta: ReqMeta, Body(r):
 
     let (old,): (Value,) = sqlx::query_as("SELECT keyset FROM keysets WHERE user_id = $1").bind(user_id).fetch_one(&st.db).await?;
     let old: EncryptedKeyset = serde_json::from_value(old).map_err(|_| AppError::internal())?;
-    // Recovery re-wraps the same keys; it never changes who the account is to its organization.
-    if r.keyset.version != old.version || r.keyset.user_id != user_id.to_string() || r.keyset.public_keys != old.public_keys {
-        return Err(AppError::bad_request("keyset does not belong to this account"));
-    }
-    r.keyset.kdf.validate()?;
-    r.keyset.salt_bytes()?;
-    if r.keyset.wrapped_ask.len() > 512 || r.keyset.private_keys.len() > 1024 {
-        return Err(AppError::bad_request("keyset too large"));
-    }
-    let upload = RegistrationUpload::<Suite>::deserialize(&unb64(&r.registration_upload)?)
-        .map_err(|_| AppError::bad_request("invalid registration upload"))?;
-    let record = ServerRegistration::<Suite>::finish(upload).serialize().to_vec();
+    let record = rewrapped_credentials(&old, &r.keyset, user_id, &r.registration_upload)?;
 
     let now = st.now();
     let mut tx = st.db.begin().await?;
@@ -667,12 +657,101 @@ pub async fn recovery_finish(State(st): State<AppState>, meta: ReqMeta, Body(r):
         &email,
         "Your Arevei Vault master password was replaced",
         &[
-            "Your account was recovered with its recovery code. It now has a new master password and a new Secret Key, every other device was signed out, and the recovery code that was used no longer works.",
+            "Your account was recovered with its recovery code. It now has a new master password, every other device was signed out, and the recovery code that was used no longer works.",
             "",
             "If this was not you, write to us straight away.",
         ],
     );
     finish_login(&st, user_id, &r.device_name, &meta, false, false, None).await
+}
+
+/// Checks a keyset that replaces `old` and turns the OPAQUE upload into the record to store.
+/// Re-wrapping keeps the same keys: it never changes who the account is to its organization.
+/// The result is always opened by the master password alone.
+fn rewrapped_credentials(old: &EncryptedKeyset, new: &EncryptedKeyset, user_id: Uuid, upload: &str) -> ApiResult<Vec<u8>> {
+    if new.version != KEYSET_PASSWORD_ONLY || new.user_id != user_id.to_string() || new.public_keys != old.public_keys {
+        return Err(AppError::bad_request("keyset does not belong to this account"));
+    }
+    new.kdf.validate()?;
+    new.salt_bytes()?;
+    if new.wrapped_ask.len() > 512 || new.private_keys.len() > 1024 {
+        return Err(AppError::bad_request("keyset too large"));
+    }
+    let upload = RegistrationUpload::<Suite>::deserialize(&unb64(upload)?).map_err(|_| AppError::bad_request("invalid registration upload"))?;
+    Ok(ServerRegistration::<Suite>::finish(upload).serialize().to_vec())
+}
+
+// ------------------------------------------------------------------ new unlock secrets (signed in)
+
+#[derive(Deserialize)]
+pub struct RekeyStartReq {
+    proof: String,
+    /// OPAQUE registration request for the new secrets.
+    registration_request: String,
+}
+
+/// A signed-in account replaces what unlocks it. Used to move an account created with a
+/// Secret Key to the master password alone. The proof (a fresh password step with the
+/// current secrets) keeps a stolen session from doing this.
+pub async fn rekey_start(State(st): State<AppState>, user: AuthUser, Body(r): Body<RekeyStartReq>) -> ApiResult<Json<Value>> {
+    require_password_proof(&st, &user, &r.proof).await?;
+    let req = RegistrationRequest::<Suite>::deserialize(&unb64(&r.registration_request)?)
+        .map_err(|_| AppError::bad_request("invalid registration request"))?;
+    let resp = ServerRegistration::<Suite>::start(&st.opaque, req, user.email.as_bytes())
+        .map_err(|_| AppError::bad_request("invalid registration request"))?;
+    let rekey_token = tokens::create(&st, "rekey", &json!({ "user_id": user.user_id }), RECOVERY_TTL).await?;
+    Ok(Json(json!({ "rekey_token": rekey_token, "registration_response": b64(&resp.message.serialize()) })))
+}
+
+#[derive(Deserialize)]
+pub struct RekeyFinishReq {
+    rekey_token: String,
+    registration_upload: String,
+    keyset: EncryptedKeyset,
+}
+
+/// Stores the re-wrapped keyset and the new OPAQUE record together. Sessions stay: the
+/// vault's keys are the same, only what unlocks them changed.
+pub async fn rekey_finish(State(st): State<AppState>, user: AuthUser, meta: ReqMeta, Body(r): Body<RekeyFinishReq>) -> ApiResult<StatusCode> {
+    let data = tokens::take(&st, "rekey", &r.rekey_token).await?;
+    if data.and_then(|d| d["user_id"].as_str().map(String::from)) != Some(user.user_id.to_string()) {
+        return Err(AppError::forbidden("confirm your master password to continue"));
+    }
+    let (old,): (Value,) = sqlx::query_as("SELECT keyset FROM keysets WHERE user_id = $1").bind(user.user_id).fetch_one(&st.db).await?;
+    let old: EncryptedKeyset = serde_json::from_value(old).map_err(|_| AppError::internal())?;
+    let had_secret_key = old.version != KEYSET_PASSWORD_ONLY;
+    let record = rewrapped_credentials(&old, &r.keyset, user.user_id, &r.registration_upload)?;
+    let now = st.now();
+    let mut tx = st.db.begin().await?;
+    sqlx::query("UPDATE opaque_records SET record = $2, updated_at = $3 WHERE user_id = $1")
+        .bind(user.user_id)
+        .bind(&record)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE keysets SET keyset = $2, updated_at = $3 WHERE user_id = $1")
+        .bind(user.user_id)
+        .bind(serde_json::to_value(&r.keyset).map_err(|_| AppError::internal())?)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    audit_auth_event(&st, user.user_id, "credentials_changed", &meta).await?;
+    if had_secret_key {
+        mail::send_to_user(
+            &st,
+            &user.email,
+            "Your Arevei Vault account no longer needs a Secret Key",
+            &[
+                "Arevei Vault no longer uses a Secret Key. Your account was just updated: from now on you sign in with your email, your master password and your two-step code.",
+                "",
+                "Nothing else changed. Your items, your backup codes and your recovery code are the same, and the Secret Key on an old Emergency Kit can be ignored.",
+                "",
+                "If you did not just sign in, write to us straight away.",
+            ],
+        );
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ------------------------------------------------------------------ maintenance

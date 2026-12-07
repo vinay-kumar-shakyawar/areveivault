@@ -5,7 +5,7 @@
 //! abandoned signup leaves no half-created account behind.
 
 use arevei_core::encoding::{b64, unb64};
-use arevei_core::kdf::KdfParams;
+use arevei_core::kdf::{KdfParams, KEYSET_PASSWORD_ONLY};
 use arevei_core::keyset::EncryptedKeyset;
 use arevei_core::opaque::opaque_ke::{
     CredentialFinalization, CredentialRequest, RegistrationRequest, RegistrationUpload, ServerLogin,
@@ -55,13 +55,15 @@ pub async fn prelogin(State(st): State<AppState>, meta: ReqMeta, Body(r): Body<P
     .fetch_optional(&st.db)
     .await?;
     if let Some((ks,)) = row {
-        return Ok(Json(json!({ "salt": ks["salt"], "kdf": ks["kdf"] })));
+        // `version` 1: an account from before the Secret Key was retired, which still needs it
+        // to sign in (once: the client then re-wraps the keyset under the password alone).
+        return Ok(Json(json!({ "salt": ks["salt"], "kdf": ks["kdf"], "version": ks["version"] })));
     }
     // Unknown email: deterministic fake values, indistinguishable from a real account.
     let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&*st.keys.fake_salt).unwrap();
     mac.update(email.as_bytes());
     let salt = mac.finalize().into_bytes();
-    Ok(Json(json!({ "salt": b64(&salt[..16]), "kdf": KdfParams::DEFAULT })))
+    Ok(Json(json!({ "salt": b64(&salt[..16]), "kdf": KdfParams::DEFAULT, "version": KEYSET_PASSWORD_ONLY })))
 }
 
 // ------------------------------------------------------------------ registration
@@ -155,6 +157,9 @@ pub async fn register_finish(State(st): State<AppState>, Body(r): Body<RegisterF
     if r.keyset.user_id != user_id {
         return Err(AppError::bad_request("keyset does not belong to this user"));
     }
+    if r.keyset.version != KEYSET_PASSWORD_ONLY {
+        return Err(AppError::bad_request("this app is out of date: reload it and sign up again"));
+    }
     r.keyset.kdf.validate()?;
     r.keyset.salt_bytes()?;
 
@@ -195,8 +200,7 @@ pub async fn register_finish(State(st): State<AppState>, Body(r): Body<RegisterF
     };
 
     let (secret, secret_enc) = mfa::new_seed(&st, r.user_id);
-    // Shown with the Secret Key and printed on the Emergency Kit, so they exist before the
-    // authenticator is confirmed; they start working only once the account is created.
+    // Printed on the Emergency Kit, so they exist before the authenticator is confirmed; they start working only once the account is created.
     let backup_codes = mfa::new_backup_codes();
     let backup_hashes: Vec<String> = mfa::backup_code_hashes(&st, r.user_id, &backup_codes).iter().map(|h| b64(h)).collect();
     let pending = json!({
@@ -363,7 +367,7 @@ fn signup_emails(st: &AppState, email: &str, mode: &str) {
             "",
             "Three things keep your vault safe, and only you have them:",
             "- your master password, which we never see and cannot reset,",
-            "- your Emergency Kit with the Secret Key and backup codes: print it or store it offline,",
+            "- your Emergency Kit with the backup codes: print it or store it offline,",
             "- the authenticator app you set up for two-step verification.",
             "",
             "Good next steps:",
@@ -374,7 +378,7 @@ fn signup_emails(st: &AppState, email: &str, mode: &str) {
             &format!("Sign in: {origin}/signin"),
             &format!("Help Center: {origin}/help"),
             "",
-            "We will never ask for your master password or Secret Key, by email or any other way.",
+            "We will never ask for your master password, by email or any other way.",
         ],
     );
     let kind = match mode {
@@ -511,7 +515,7 @@ pub async fn mfa_verify(State(st): State<AppState>, meta: ReqMeta, Body(r): Body
                     &format!("Backup codes left: {left}."),
                     "",
                     "If you no longer have your authenticator app, open Settings in the vault and set up a new one.",
-                    "If this was not you, someone knows your master password and Secret Key. Sign in and create new backup codes, then write to us.",
+                    "If this was not you, someone knows your master password. Sign in and create new backup codes, then write to us.",
                 ],
             );
         }

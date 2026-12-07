@@ -226,6 +226,7 @@ function InvitesTab() {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("member");
   const [link, setLink] = useState<string | null>(null);
+  const [linkHasAccount, setLinkHasAccount] = useState(false);
   const [invites, setInvites] = useState<any[]>([]);
   const load = useCallback(() => void api.invites().then(setInvites).catch(() => setInvites([])), []);
   useEffect(load, [load]);
@@ -234,7 +235,7 @@ function InvitesTab() {
     <div className="space-y-5">
       <section className="av-card p-5">
         <h3 className="text-[14px] font-semibold">Invite a team member</h3>
-        <p className="mt-1 text-[13px] text-muted">Invites expire after 7 days and work once. Send the link through a channel you trust. New members need your approval after signing up.</p>
+        <p className="mt-1 text-[13px] text-muted">Invites expire after 7 days and work once. We email the link, and you can also send it yourself through a channel you trust. Someone who already has an Arevei Vault account signs in and joins with it. New members need your approval.</p>
         <form
           className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end"
           onSubmit={(e) => {
@@ -242,6 +243,7 @@ function InvitesTab() {
             void attempt(async () => {
               const r = await api.createInvite(email.trim().toLowerCase(), role);
               setLink(`${location.origin}/signup?invite=${encodeURIComponent(r.invite_token)}`);
+              setLinkHasAccount(!!r.has_account);
               setEmail("");
               load();
             });
@@ -262,6 +264,11 @@ function InvitesTab() {
             <Plus aria-hidden /> Create invite
           </Button>
         </form>
+        {link && linkHasAccount ? (
+          <p className="mt-4 text-[13px] text-muted" data-testid="invite-has-account">
+            This person already has an Arevei Vault account. When they open the link and sign in, they are asked to join your team with it; their Personal Vault comes along and stays private to them.
+          </p>
+        ) : null}
         {link ? (
           <div className="mt-4 flex items-center gap-2 rounded-sm border border-line bg-bg px-3 py-2">
             <code className="min-w-0 flex-1 truncate font-mono text-[12px]" data-testid="invite-link">

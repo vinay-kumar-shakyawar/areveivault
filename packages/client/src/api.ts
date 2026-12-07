@@ -84,6 +84,29 @@ export interface ItemWrite {
   wrapped_key: string;
   payload: string;
   expected_version: number | null;
+  /** Shared items: the share key wrapped by the vault key, and its version (0: not shared). */
+  share_key?: string | null;
+  share_key_version?: number;
+  /** With a new share key: the key for each person who keeps access. */
+  share_grants?: { share_id: string; grant: KeyGrant }[];
+  /** Set by the engine on an item that was shared with me: it is written through the share. */
+  share_id?: string | null;
+}
+
+/** One person an item is shared with. */
+export interface ItemShare {
+  id: string;
+  item_id: string;
+  recipient_email: string;
+  /** null until they accept the emailed link (or create an account). */
+  recipient_id: string | null;
+  role: "viewer" | "editor";
+  /** Email of whoever shared it. */
+  shared_by: string | null;
+  created_at: number;
+  /** Version of the share key they hold. 0: none yet. */
+  key_version: number;
+  public_keys: { x25519: string; ed25519: string } | null;
 }
 
 export class Api {
@@ -136,7 +159,8 @@ export class Api {
   }
 
   // ---- auth ----
-  prelogin = (email: string) => this.request<{ salt: string; kdf: any }>("POST", "/auth/prelogin", { email });
+  /** `version` 1: an account from before the Secret Key was retired, which still needs it once. */
+  prelogin = (email: string) => this.request<{ salt: string; kdf: any; version?: number }>("POST", "/auth/prelogin", { email });
   registerStart = (b: { email: string; invite_token?: string | null; registration_request: string }) =>
     this.request<{ registration_response: string; signup_token: string }>("POST", "/auth/register/start", b);
   registerFinish = (b: {
@@ -198,6 +222,11 @@ export class Api {
   cancelMfaReset = () => this.request<void>("DELETE", "/account/mfa/reset");
   putRecoveryCode = (b: { proof: string; auth: string; wrapped_ask: string }) => this.request<void>("PUT", "/account/recovery-code", b);
   deleteRecoveryCode = () => this.request<void>("DELETE", "/account/recovery-code");
+  /** New unlock secrets for the signed-in account: a fresh OPAQUE registration, then the re-wrapped keyset. */
+  rekeyStart = (b: { proof: string; registration_request: string }) =>
+    this.request<{ rekey_token: string; registration_response: string }>("POST", "/account/rekey/start", b);
+  rekeyFinish = (b: { rekey_token: string; registration_upload: string; keyset: unknown }) =>
+    this.request<void>("POST", "/account/rekey/finish", b);
 
   // ---- sync ----
   sync = (since: number) => this.request<any>("GET", `/sync?since=${since}`);
@@ -207,6 +236,27 @@ export class Api {
   deleteItem = (id: string, purge = false) =>
     this.request<void>("DELETE", `/items/${encodeURIComponent(id)}${purge ? "?purge=true" : ""}`);
   restoreItem = (id: string) => this.request<any>("POST", `/items/${encodeURIComponent(id)}/restore`);
+
+  // ---- sharing single items by email ----
+  createShare = (itemId: string, email: string, role: string) =>
+    this.request<ItemShare>("POST", `/items/${encodeURIComponent(itemId)}/shares`, { email, role });
+  /** Change what the person may do, and/or hand them the item's share key. */
+  updateShare = (itemId: string, shareId: string, b: { role?: string; grant?: KeyGrant }) =>
+    this.request<ItemShare>("PUT", `/items/${encodeURIComponent(itemId)}/shares/${encodeURIComponent(shareId)}`, b);
+  deleteShare = (itemId: string, shareId: string) =>
+    this.request<void>("DELETE", `/items/${encodeURIComponent(itemId)}/shares/${encodeURIComponent(shareId)}`);
+  /** Accept a share from the link that was emailed to this account's address. */
+  claimShare = (token: string) => this.request<{ accepted: boolean }>("POST", "/shared/claim", { token });
+  /** Remove an item from my own "Shared with me". */
+  leaveShare = (shareId: string) => this.request<void>("DELETE", `/shared/${encodeURIComponent(shareId)}`);
+  /** Write a new version of an item that was shared with me to edit. */
+  putSharedItem = (w: ItemWrite) =>
+    this.request<any>("PUT", `/shared/items/${encodeURIComponent(w.id)}`, {
+      version: w.version,
+      wrapped_key: w.wrapped_key,
+      payload: w.payload,
+      expected_version: w.expected_version,
+    });
 
   // ---- clients / vaults ----
   createClient = (b: { id: string; name_enc: string }) => this.request<any>("POST", "/clients", b);
@@ -223,7 +273,10 @@ export class Api {
 
   // ---- org ----
   createInvite = (email: string, role: string) =>
-    this.request<{ invite_token: string; expires_at: number }>("POST", "/org/invites", { email, role });
+    this.request<{ invite_token: string; expires_at: number; has_account?: boolean }>("POST", "/org/invites", { email, role });
+  /** Join the inviting organization with the account that is signed in (it moves there). */
+  acceptInvite = (invite_token: string) =>
+    this.request<{ org_id: string; role: string; status: string }>("POST", "/org/invites/accept", { invite_token });
   invites = () => this.request<any[]>("GET", "/org/invites");
   deleteInvite = (id: string) => this.request<void>("DELETE", `/org/invites/${id}`);
   approveMember = (userId: string, b: { cert: unknown; grants: KeyGrant[] }) =>

@@ -1,16 +1,14 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Download, KeyRound, ShieldCheck } from "lucide-react";
-import type { MfaResetState, Session, SignupPending, TotpEnrolment } from "@arevei/client";
-import { Button, Field, Input, Toggle } from "@arevei/ui";
+import { Download, LifeBuoy, ShieldCheck } from "lucide-react";
+import { SecretKeyNeededError, type MfaResetState, type Session, type SignupPending, type TotpEnrolment } from "@arevei/client";
+import { Button, Field, Input } from "@arevei/ui";
 import { AuthLayout, ErrorNote } from "../components/AuthLayout";
 import { BackupCodes, formatWhen } from "../components/BackupCodes";
 import { useStrength, StrengthView } from "../components/PasswordStrength";
-import { api, deviceName, enterVault, errorMessage, loginMfa, loginStart, signupConfirm, signupStart } from "../lib/app";
+import { api, deviceName, enterVault, errorMessage, hasShareLink, loginMfa, loginStart, signupConfirm, signupStart } from "../lib/app";
 import { reportSignupConversion } from "../lib/conversion";
 import { buildEmergencyKit, downloadBytes } from "../lib/emergencyKit";
 import { QrCode } from "../lib/qr";
-import { secretKeyStore } from "../lib/secretKeyStore";
-import { settings } from "../lib/settings";
 
 function initialMode(): "login" | "signup" {
   const p = new URLSearchParams(location.search);
@@ -36,8 +34,9 @@ function Login({ onSignup }: { onSignup: () => void }) {
   const [view, setView] = useState<LoginView>("creds");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  // Only an account created while a Secret Key was part of signing in is asked for it, once.
+  const [needsKey, setNeedsKey] = useState(false);
   const [secretKey, setSecretKey] = useState("");
-  const [remembered, setRemembered] = useState(false);
   const [mfa, setMfa] = useState<{ token: string; reset?: MfaResetState } | null>(null);
   const [code, setCode] = useState("");
   const [enrol, setEnrol] = useState<TotpEnrolment | null>(null);
@@ -53,12 +52,6 @@ function Login({ onSignup }: { onSignup: () => void }) {
 
   useEffect(() => setError(null), [view]);
 
-  const lookupKey = async (e: string) => {
-    const sk = await secretKeyStore.load(e.trim().toLowerCase());
-    setRemembered(!!sk);
-    if (sk) setSecretKey(sk);
-  };
-
   /** Runs one step; errors land in the form's error note. */
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -66,7 +59,8 @@ function Login({ onSignup }: { onSignup: () => void }) {
     try {
       await fn();
     } catch (e) {
-      setError(errorMessage(e));
+      if (e instanceof SecretKeyNeededError) setNeedsKey(true);
+      else setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -76,13 +70,13 @@ function Login({ onSignup }: { onSignup: () => void }) {
     ev.preventDefault();
     void run(async () => {
       if (view === "creds") {
-        const r = await loginStart(email, password, secretKey);
+        const r = await loginStart(email, password, needsKey ? secretKey : undefined);
         setMfa({ token: r.mfaToken, reset: r.mfaReset });
         setCode("");
         // The waiting period is over: go straight to setting up the new authenticator.
         setView(r.mfaReset?.status === "ready" ? "lost" : "code");
       } else if (view === "code") {
-        await loginMfa(mfa!.token, code, email, secretKey);
+        await loginMfa(mfa!.token, code);
       } else if (view === "enroll") {
         setOpened(await api.mfaResetFinish({ enroll_token: enrol!.enroll_token, code: code.replace(/\s/g, ""), device_name: deviceName() }));
         setView("codes");
@@ -108,6 +102,8 @@ function Login({ onSignup }: { onSignup: () => void }) {
   };
 
   const reset = mfa?.reset;
+  const shareLink = useMemo(hasShareLink, []);
+  const invite = useMemo(() => new URLSearchParams(location.search).has("invite"), []);
 
   return (
     <AuthLayout
@@ -129,15 +125,27 @@ function Login({ onSignup }: { onSignup: () => void }) {
             <p className="mt-1 text-[13px] text-muted">Your master password never leaves this device.</p>
           </div>
           {lockMsg ? <p className="text-[13px] text-muted">{lockMsg}</p> : null}
+          {shareLink ? (
+            <p className="text-[13px] text-muted" data-testid="login-share-note">
+              Someone shared an item with you. Sign in with the email address the message was sent to, or create an account with it, and the item appears under “Shared with me”.
+            </p>
+          ) : null}
+          {invite ? (
+            <p className="text-[13px] text-muted" data-testid="login-invite-note">
+              You were invited to a team. Sign in and you will be asked whether to join it with this account.
+            </p>
+          ) : null}
           <Field label="Email" htmlFor="email">
-            <Input id="email" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} onBlur={() => void lookupKey(email)} data-testid="login-email" />
+            <Input id="email" type="email" autoComplete="username" required value={email} onChange={(e) => (setEmail(e.target.value), setNeedsKey(false))} data-testid="login-email" />
           </Field>
           <Field label="Master password" htmlFor="password">
             <Input id="password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} data-testid="login-password" />
           </Field>
-          <Field label="Secret Key" htmlFor="sk" hint={remembered ? "Remembered on this device." : "From your Emergency Kit (AV1-…)."}>
-            <Input id="sk" mono autoComplete="off" spellCheck={false} required value={secretKey} onChange={(e) => setSecretKey(e.target.value)} placeholder="AV1-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXX" data-testid="login-secret-key" />
-          </Field>
+          {needsKey ? (
+            <Field label="Secret Key" htmlFor="sk" hint="This account was created with a Secret Key (AV1-…, in your Emergency Kit). Enter it one last time: after this sign-in your master password and two-step code are enough.">
+              <Input id="sk" mono autoFocus autoComplete="off" spellCheck={false} required value={secretKey} onChange={(e) => setSecretKey(e.target.value)} placeholder="AV1-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXX" data-testid="login-secret-key" />
+            </Field>
+          ) : null}
           <ErrorNote error={error} />
           <Button type="submit" variant="primary" block loading={busy} data-testid="login-submit">
             {busy ? "Deriving keys…" : "Sign in"}
@@ -255,7 +263,7 @@ function Login({ onSignup }: { onSignup: () => void }) {
           </div>
           <BackupCodes codes={opened.backup_codes} email={opened.email} />
           <ErrorNote error={error} />
-          <Button variant="primary" block loading={busy} onClick={() => void run(() => enterVault(opened, email, secretKey))} data-testid="enroll-continue">
+          <Button variant="primary" block loading={busy} onClick={() => void run(() => enterVault(opened))} data-testid="enroll-continue">
             Open my vault
           </Button>
         </div>
@@ -299,7 +307,7 @@ function Login({ onSignup }: { onSignup: () => void }) {
 }
 
 // ---------------------------------------------------------------- signup
-type Step = "form" | "secret" | "confirm" | "totp";
+type Step = "form" | "kit" | "totp";
 
 function Signup({ onLogin }: { onLogin: () => void }) {
   const invite = new URLSearchParams(location.search).get("invite");
@@ -309,9 +317,7 @@ function Signup({ onLogin }: { onLogin: () => void }) {
   const [confirm, setConfirm] = useState("");
   const [pending, setPending] = useState<SignupPending | null>(null);
   const [kitDownloaded, setKitDownloaded] = useState(false);
-  const [last4, setLast4] = useState("");
   const [code, setCode] = useState("");
-  const [remember, setRemember] = useState(settings.get().rememberSecretKey);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const strength = useStrength(password, [email, email.split("@")[0], "arevei", "vault"]);
@@ -329,7 +335,7 @@ function Signup({ onLogin }: { onLogin: () => void }) {
       setPending(p);
       setPassword("");
       setConfirm("");
-      setStep("secret");
+      setStep("kit");
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -341,7 +347,6 @@ function Signup({ onLogin }: { onLogin: () => void }) {
     if (!pending) return;
     const bytes = await buildEmergencyKit({
       email: email.trim().toLowerCase(),
-      secretKey: pending.secretKey,
       signInUrl: location.origin,
       createdAt: new Date(),
       backupCodes: pending.backupCodes,
@@ -350,19 +355,11 @@ function Signup({ onLogin }: { onLogin: () => void }) {
     setKitDownloaded(true);
   };
 
-  const submitConfirm = (ev: FormEvent) => {
-    ev.preventDefault();
-    const expected = pending!.secretKey.replace(/-/g, "").slice(-4).toUpperCase();
-    if (last4.trim().toUpperCase() !== expected) return setError("That doesn't match the last 4 characters of your Secret Key.");
-    setStep("totp");
-  };
-
   const submitTotp = async (ev: FormEvent) => {
     ev.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      settings.update({ rememberSecretKey: remember });
       await signupConfirm(pending!, email, code);
       reportSignupConversion();
     } catch (e) {
@@ -372,7 +369,7 @@ function Signup({ onLogin }: { onLogin: () => void }) {
     }
   };
 
-  const stepNo = { form: 1, secret: 2, confirm: 3, totp: 4 }[step];
+  const stepNo = { form: 1, kit: 2, totp: 3 }[step];
 
   return (
     <AuthLayout
@@ -387,7 +384,7 @@ function Signup({ onLogin }: { onLogin: () => void }) {
         ) : null
       }
     >
-      <div className="mb-5 text-[11px] font-semibold uppercase tracking-wider text-muted">Step {stepNo} of 4</div>
+      <div className="mb-5 text-[11px] font-semibold uppercase tracking-wider text-muted">Step {stepNo} of 3</div>
 
       {step === "form" && (
         <form onSubmit={submitForm} className="space-y-4" data-testid="signup-form">
@@ -407,6 +404,11 @@ function Signup({ onLogin }: { onLogin: () => void }) {
           <Field label="Confirm master password" htmlFor="su-pw2">
             <Input id="su-pw2" type="password" autoComplete="new-password" required value={confirm} onChange={(e) => setConfirm(e.target.value)} data-testid="signup-password-confirm" />
           </Field>
+          {invite ? (
+            <p className="text-[12px] text-muted" data-testid="signup-invite-existing">
+              Already have an Arevei Vault account with this email? Choose “Sign in” below instead: you will be asked whether to join the team with it.
+            </p>
+          ) : null}
           <p className="text-[12px] text-muted">
             Arevei can't reset your master password. Once you are in, create a recovery code in Settings so a forgotten password can be replaced. Without one, your Personal Vault can't be recovered.
           </p>
@@ -417,45 +419,28 @@ function Signup({ onLogin }: { onLogin: () => void }) {
         </form>
       )}
 
-      {step === "secret" && pending && (
+      {step === "kit" && pending && (
         <div className="space-y-5">
           <div>
             <h1 className="flex items-center gap-2 text-lg font-semibold">
-              <KeyRound className="h-5 w-5 text-silver-strong" strokeWidth={1.5} aria-hidden /> Your Secret Key
+              <LifeBuoy className="h-5 w-5 text-silver-strong" strokeWidth={1.5} aria-hidden /> Save your Emergency Kit
             </h1>
             <p className="mt-1 text-[13px] text-muted">
-              Together with your master password, this key encrypts your vault. It's shown only now. Save your Emergency Kit somewhere safe and offline. The kit also lists backup codes for the day you lose your authenticator app.
+              You sign in with your email, your master password and a code from your authenticator app. These ten backup codes are for the day the app is not at hand: each works once in place of the 6-digit code. They are shown only now, and the kit lists them.
             </p>
           </div>
-          <div className="rounded border border-line bg-bg px-4 py-4 text-center font-mono text-[15px] tracking-wide" data-testid="secret-key">
-            {pending.secretKey}
-          </div>
+          <ul className="grid grid-cols-2 gap-x-6 gap-y-1.5 rounded border border-line bg-bg px-4 py-3 font-mono text-[14px]" data-testid="backup-codes">
+            {pending.backupCodes.map((c) => (
+              <li key={c}>{c}</li>
+            ))}
+          </ul>
           <Button variant="primary" block onClick={() => void downloadKit()} data-testid="download-kit">
             <Download aria-hidden /> Download Emergency Kit (PDF)
           </Button>
-          <Button block disabled={!kitDownloaded} onClick={() => setStep("confirm")} data-testid="kit-continue">
+          <Button block disabled={!kitDownloaded} onClick={() => setStep("totp")} data-testid="kit-continue">
             I saved my Emergency Kit
           </Button>
         </div>
-      )}
-
-      {step === "confirm" && pending && (
-        <form onSubmit={submitConfirm} className="space-y-4">
-          <div>
-            <h1 className="text-lg font-semibold">Confirm you saved it</h1>
-            <p className="mt-1 text-[13px] text-muted">Type the last 4 characters of your Secret Key from the Emergency Kit (ignore the dashes).</p>
-          </div>
-          <Field label="Last 4 characters" htmlFor="last4">
-            <Input id="last4" mono maxLength={4} autoComplete="off" required value={last4} onChange={(e) => setLast4(e.target.value)} data-testid="secret-key-last4" />
-          </Field>
-          <ErrorNote error={error} />
-          <div className="flex gap-2">
-            <Button onClick={() => setStep("secret")}>Back</Button>
-            <Button type="submit" variant="primary" className="flex-1" data-testid="confirm-last4">
-              Continue
-            </Button>
-          </div>
-        </form>
       )}
 
       {step === "totp" && pending && (
@@ -478,12 +463,6 @@ function Signup({ onLogin }: { onLogin: () => void }) {
           <Field label="6-digit code" htmlFor="totp">
             <Input id="totp" inputMode="numeric" autoComplete="one-time-code" mono required value={code} onChange={(e) => setCode(e.target.value)} data-testid="signup-totp" />
           </Field>
-          <div className="flex items-center justify-between gap-3">
-            <label className="text-[13px]" htmlFor="remember">
-              Remember Secret Key on this device
-            </label>
-            <Toggle checked={remember} onChange={setRemember} label="Remember Secret Key on this device" />
-          </div>
           <ErrorNote error={error} />
           <Button type="submit" variant="primary" block loading={busy} data-testid="signup-totp-submit">
             Verify and open vault

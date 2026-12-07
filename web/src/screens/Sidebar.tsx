@@ -9,6 +9,7 @@ import {
   Lock,
   ScrollText,
   Settings,
+  Share2,
   ShieldAlert,
   ShieldCheck,
   Star,
@@ -18,9 +19,10 @@ import {
   User,
   UserPlus,
   Users,
+  UsersRound,
   Wand2,
 } from "lucide-react";
-import type { VaultSummary } from "@arevei/client";
+import type { ItemSummary, VaultSummary } from "@arevei/client";
 import { Logo } from "@arevei/ui";
 import { lock, useApp } from "../lib/app";
 import { useEngine } from "../lib/hooks";
@@ -36,6 +38,8 @@ export function Sidebar({ view, onNavigate }: { view: View; onNavigate: (v: View
   const { session } = useApp();
   const { data } = useEngine<VaultList>("list_vaults", {});
   const { data: tags } = useEngine<string[]>("list_tags", {});
+  const { data: sharedIn } = useEngine<ItemSummary[]>("list_items", { shared: "in" });
+  const { data: sharedOut } = useEngine<ItemSummary[]>("list_items", { shared: "out" });
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const isAdmin = session?.role === "owner" || session?.role === "admin";
 
@@ -76,6 +80,14 @@ export function Sidebar({ view, onNavigate }: { view: View; onNavigate: (v: View
         </Item>
         <Item to={{ k: "authenticators" }} icon={ShieldCheck}>
           Authenticators
+        </Item>
+
+        <div className="section-title">Sharing</div>
+        <Item to={{ k: "shared-in" }} icon={UsersRound} count={sharedIn?.length} testId="nav-shared-in">
+          Shared with me
+        </Item>
+        <Item to={{ k: "shared-out" }} icon={Share2} count={sharedOut?.length} testId="nav-shared-out">
+          Shared by me
         </Item>
 
         {clients.length || unassigned.length ? <div className="section-title">Clients</div> : null}

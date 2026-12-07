@@ -135,7 +135,8 @@ pub struct User {
     pub engine: Engine,
     pub token: String,
     pub email: String,
-    pub secret_key: String,
+    /// The master password this user signs in with.
+    pub password: String,
     pub user_id: String,
     pub totp_secret: String,
     pub backup_codes: Vec<String>,
@@ -155,11 +156,11 @@ pub fn next_totp(app: &TestApp, secret: &str) -> String {
 
 /// The password step of sign-in (prelogin + OPAQUE) in a fresh engine. `Ok` carries the engine
 /// (holding the derived keys) and the `/auth/login/finish` body with its `mfa_token`.
-pub async fn password_step(app: &TestApp, email: &str, password: &str, secret_key: &str) -> Result<(Engine, Value), Resp> {
+pub async fn password_step(app: &TestApp, email: &str, password: &str) -> Result<(Engine, Value), Resp> {
     let mut engine = Engine::new();
     let pre = app.call("POST", "/auth/prelogin", None, Some(json!({"email": email}))).await;
     assert_eq!(pre.status, StatusCode::OK);
-    e(&mut engine, "derive", json!({"password": password, "secret_key": secret_key, "salt": pre.body["salt"], "kdf": pre.body["kdf"]}));
+    e(&mut engine, "derive", json!({"password": password, "salt": pre.body["salt"], "kdf": pre.body["kdf"]}));
     let start = e(&mut engine, "opaque_login_start", json!({}));
     let s = app.call("POST", "/auth/login/start", None, Some(json!({"email": email, "credential_request": start["message"]}))).await;
     if s.status != StatusCode::OK {
@@ -180,7 +181,7 @@ pub async fn password_step(app: &TestApp, email: &str, password: &str, secret_ke
 
 /// A fresh proof of the master password for a signed-in user (the `proof` of `/account/...`).
 pub async fn proof(app: &TestApp, u: &User) -> String {
-    let (_, body) = password_step(app, &u.email, PASSWORD, &u.secret_key).await.expect("password step");
+    let (_, body) = password_step(app, &u.email, &u.password).await.expect("password step");
     body["mfa_token"].as_str().unwrap().to_string()
 }
 
@@ -195,9 +196,8 @@ pub fn mailed_token(mail: &[arevei_server::mail::SentMail], action: &str) -> Str
 /// Mirrors packages/client/src/flows.ts `signup` + TOTP confirmation.
 pub async fn signup(app: &TestApp, email: &str, invite: Option<&str>, create_org: bool) -> User {
     let mut engine = Engine::new();
-    let sk = e(&mut engine, "generate_secret_key", json!({}))["secret_key"].as_str().unwrap().to_string();
     let params = e(&mut engine, "new_account_params", json!({}));
-    e(&mut engine, "derive", json!({"password": PASSWORD, "secret_key": sk, "salt": params["salt"], "kdf": params["kdf"]}));
+    e(&mut engine, "derive", json!({"password": PASSWORD, "salt": params["salt"], "kdf": params["kdf"]}));
     let reg = e(&mut engine, "opaque_register_start", json!({}));
     let r = app
         .call("POST", "/auth/register/start", None, Some(json!({"email": email, "invite_token": invite, "registration_request": reg["message"]})))
@@ -230,7 +230,7 @@ pub async fn signup(app: &TestApp, email: &str, invite: Option<&str>, create_org
         engine,
         token: c.body["session_token"].as_str().unwrap().to_string(),
         email: email.into(),
-        secret_key: sk,
+        password: PASSWORD.into(),
         user_id,
         totp_secret: secret,
         backup_codes,
@@ -245,7 +245,8 @@ pub async fn login(app: &TestApp, u: &User) -> Result<User, Resp> {
     let mut engine = Engine::new();
     let pre = app.call("POST", "/auth/prelogin", None, Some(json!({"email": u.email}))).await;
     assert_eq!(pre.status, StatusCode::OK);
-    e(&mut engine, "derive", json!({"password": PASSWORD, "secret_key": u.secret_key, "salt": pre.body["salt"], "kdf": pre.body["kdf"]}));
+    assert_eq!(pre.body["version"], 2, "accounts open with the master password alone");
+    e(&mut engine, "derive", json!({"password": u.password, "salt": pre.body["salt"], "kdf": pre.body["kdf"]}));
     let start = e(&mut engine, "opaque_login_start", json!({}));
     let s = app.call("POST", "/auth/login/start", None, Some(json!({"email": u.email, "credential_request": start["message"]}))).await;
     if s.status != StatusCode::OK {
@@ -253,7 +254,7 @@ pub async fn login(app: &TestApp, u: &User) -> Result<User, Resp> {
     }
     let fin = match engine.call("opaque_login_finish", json!({"response": s.body["credential_response"]})) {
         Ok(v) => v,
-        // Wrong password / Secret Key / unknown user: the client detects it; report like a 401.
+        // Wrong password / unknown user: the client detects it; report like a 401.
         Err(_) => return Err(Resp { status: StatusCode::UNAUTHORIZED, body: Value::Null, headers: Default::default() }),
     };
     let f = app
@@ -275,7 +276,7 @@ pub async fn login(app: &TestApp, u: &User) -> Result<User, Resp> {
         engine,
         token,
         email: u.email.clone(),
-        secret_key: u.secret_key.clone(),
+        password: u.password.clone(),
         user_id: u.user_id.clone(),
         totp_secret: u.totp_secret.clone(),
         backup_codes: u.backup_codes.clone(),

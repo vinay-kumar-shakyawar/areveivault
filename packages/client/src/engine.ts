@@ -68,6 +68,12 @@ export interface ItemSummary {
   updated_at: number;
   deleted_at: number | null;
   expires_at: string | null;
+  /** Someone else shared this item with me. */
+  shared_in: boolean;
+  /** Their email, when `shared_in`. */
+  shared_by: string | null;
+  /** How many people this item of mine is shared with. */
+  share_count: number;
 }
 
 export type ItemType =
@@ -115,6 +121,22 @@ export interface ItemDetail {
   created_by: string | null;
   updated_by: string | null;
   deleted_at: number | null;
+  /** Set when someone else shared this item with me. */
+  shared_in: { share_id: string; role: "viewer" | "editor"; shared_by: string; shared_at: number } | null;
+  /** Who this item is shared with (empty for an item shared with me). */
+  shares: {
+    id: string;
+    item_id: string;
+    recipient_email: string;
+    recipient_id: string | null;
+    role: "viewer" | "editor";
+    shared_by: string | null;
+    created_at: number;
+    key_version: number;
+    public_keys: { x25519: string; ed25519: string } | null;
+  }[];
+  /** Whether I may share it and manage who has access. */
+  can_share: boolean;
 }
 
 export interface TotpCode {

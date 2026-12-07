@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
+import { SecretKeyNeededError } from "@arevei/client";
 import { Button, Field, Input, LogoMark } from "@arevei/ui";
 import { ErrorNote } from "../components/AuthLayout";
 import { errorMessage, logout, unlock, useApp } from "../lib/app";
-import { secretKeyStore } from "../lib/secretKeyStore";
 
 export function UnlockScreen() {
   const { session } = useApp();
@@ -17,10 +17,6 @@ export function UnlockScreen() {
     return m;
   }, []);
 
-  useEffect(() => {
-    if (session) void secretKeyStore.load(session.email).then((k) => setNeedsKey(!k));
-  }, [session]);
-
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -28,6 +24,12 @@ export function UnlockScreen() {
     try {
       await unlock(password, needsKey ? secretKey : undefined);
     } catch (err) {
+      // An account from before the Secret Key was retired, on a device that does not hold the key.
+      if (err instanceof SecretKeyNeededError) {
+        setNeedsKey(true);
+        setError(null);
+        return;
+      }
       setError(errorMessage(err));
       setPassword("");
     } finally {
@@ -49,8 +51,8 @@ export function UnlockScreen() {
             <Input id="unlock-pw" type="password" autoFocus autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} data-testid="unlock-password" />
           </Field>
           {needsKey ? (
-            <Field label="Secret Key" htmlFor="unlock-sk" hint="Not remembered on this device.">
-              <Input id="unlock-sk" mono required value={secretKey} onChange={(e) => setSecretKey(e.target.value)} data-testid="unlock-secret-key" />
+            <Field label="Secret Key" htmlFor="unlock-sk" hint="From your Emergency Kit (AV1-…). This is the last time it is needed: after this unlock your master password is enough.">
+              <Input id="unlock-sk" mono autoFocus autoComplete="off" spellCheck={false} required value={secretKey} onChange={(e) => setSecretKey(e.target.value)} data-testid="unlock-secret-key" />
             </Field>
           ) : null}
           <ErrorNote error={error} />

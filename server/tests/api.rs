@@ -26,9 +26,8 @@ async fn full_flow() {
 
     // A second signup without an invitation is refused.
     let mut eng = arevei_core::engine::Engine::new();
-    let sk = e(&mut eng, "generate_secret_key", json!({}))["secret_key"].clone();
     let p = e(&mut eng, "new_account_params", json!({}));
-    e(&mut eng, "derive", json!({"password": PASSWORD, "secret_key": sk, "salt": p["salt"], "kdf": p["kdf"]}));
+    e(&mut eng, "derive", json!({"password": PASSWORD, "salt": p["salt"], "kdf": p["kdf"]}));
     let reg = e(&mut eng, "opaque_register_start", json!({}));
     let r = app.call("POST", "/auth/register/start", None, Some(json!({"email": "intruder@x.com", "registration_request": reg["message"]}))).await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
@@ -271,7 +270,6 @@ async fn zero_plaintext_canary() {
     assert!(dump.len() > 1000 && dump.contains("canary-owner@arevei.com"), "dump looks empty");
     assert!(!dump.contains(c), "PLAINTEXT CANARY FOUND IN DATABASE DUMP");
     assert!(!dump.contains("JBSWY3DPEHPK3PXP"), "TOTP seed found in dump");
-    assert!(!dump.contains(&owner.secret_key), "secret key found in dump");
     assert!(!dump.contains(PASSWORD), "master password found in dump");
     // Account TOTP seed is encrypted at rest.
     assert!(!dump.contains(&owner.totp_secret), "account TOTP seed found in dump");
@@ -378,7 +376,7 @@ async fn account_lockout_mfa_replay_and_enumeration() {
     let _ = good;
     let mut engine = arevei_core::engine::Engine::new();
     let pre = app.call("POST", "/auth/prelogin", None, Some(json!({"email": owner.email}))).await;
-    e(&mut engine, "derive", json!({"password": PASSWORD, "secret_key": owner.secret_key, "salt": pre.body["salt"], "kdf": pre.body["kdf"]}));
+    e(&mut engine, "derive", json!({"password": PASSWORD, "salt": pre.body["salt"], "kdf": pre.body["kdf"]}));
     let st = e(&mut engine, "opaque_login_start", json!({}));
     let s = app.call("POST", "/auth/login/start", None, Some(json!({"email": owner.email, "credential_request": st["message"]}))).await;
     let fin = e(&mut engine, "opaque_login_finish", json!({"response": s.body["credential_response"]}));
@@ -387,8 +385,8 @@ async fn account_lockout_mfa_replay_and_enumeration() {
     let m = app.call("POST", "/auth/mfa/verify", None, Some(json!({"mfa_token": f.body["mfa_token"], "code": code, "device_name": "x"}))).await;
     assert_eq!(m.status, StatusCode::UNAUTHORIZED, "replayed TOTP step must be rejected");
 
-    // Wrong Secret Key → OPAQUE fails; after repeated failures the account is locked.
-    let wrong = User { secret_key: arevei_core::secret_key::SecretKey::generate().format(), ..clone_user(&owner) };
+    // Wrong master password → OPAQUE fails; after repeated failures the account is locked.
+    let wrong = User { password: "Not-The-Master-Password-7".into(), ..clone_user(&owner) };
     let mut locked = false;
     for _ in 0..6 {
         let r = login(&app, &wrong).await.err().unwrap();
@@ -408,7 +406,7 @@ fn clone_user(u: &User) -> User {
         engine: arevei_core::engine::Engine::new(),
         token: u.token.clone(),
         email: u.email.clone(),
-        secret_key: u.secret_key.clone(),
+        password: u.password.clone(),
         user_id: u.user_id.clone(),
         totp_secret: u.totp_secret.clone(),
         backup_codes: u.backup_codes.clone(),
@@ -507,7 +505,7 @@ async fn extension_session_outlives_browser_session() {
     // A second sign-in the way the browser extension does it: `persistent: true`.
     let mut engine = arevei_core::engine::Engine::new();
     let pre = app.call("POST", "/auth/prelogin", None, Some(json!({"email": owner.email}))).await;
-    e(&mut engine, "derive", json!({"password": PASSWORD, "secret_key": owner.secret_key, "salt": pre.body["salt"], "kdf": pre.body["kdf"]}));
+    e(&mut engine, "derive", json!({"password": PASSWORD, "salt": pre.body["salt"], "kdf": pre.body["kdf"]}));
     let st = e(&mut engine, "opaque_login_start", json!({}));
     let s = app.call("POST", "/auth/login/start", None, Some(json!({"email": owner.email, "credential_request": st["message"]}))).await;
     let fin = e(&mut engine, "opaque_login_finish", json!({"response": s.body["credential_response"]}));

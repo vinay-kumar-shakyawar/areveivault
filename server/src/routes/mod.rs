@@ -7,6 +7,7 @@ pub mod events;
 pub mod items;
 pub mod org;
 pub mod recovery;
+pub mod shares;
 pub mod sync;
 pub mod vaults;
 
@@ -74,12 +75,21 @@ pub fn router(state: AppState) -> Router {
         .route("/account/mfa/totp/confirm", post(recovery::totp_change_confirm))
         .route("/account/mfa/reset", delete(recovery::mfa_reset_cancel_signed_in))
         .route("/account/recovery-code", put(recovery::put_recovery_code).delete(recovery::delete_recovery_code))
+        // new unlock secrets for a signed-in account (retires the Secret Key of an older account)
+        .route("/account/rekey/start", post(recovery::rekey_start))
+        .route("/account/rekey/finish", post(recovery::rekey_finish))
         // sync
         .route("/sync", get(sync::sync))
         .route("/events", get(events::events))
         // items
         .route("/items/{id}", put(items::put_item).delete(items::delete_item))
         .route("/items/{id}/restore", post(items::restore_item))
+        // sharing single items by email
+        .route("/items/{id}/shares", post(shares::create_share))
+        .route("/items/{id}/shares/{share_id}", put(shares::update_share).delete(shares::delete_share))
+        .route("/shared/claim", post(shares::claim))
+        .route("/shared/items/{id}", put(shares::put_shared_item))
+        .route("/shared/{share_id}", delete(shares::leave_share))
         // clients & vaults
         .route("/clients", post(vaults::create_client))
         .route("/clients/{id}", put(vaults::update_client).delete(vaults::delete_client))
@@ -91,6 +101,7 @@ pub fn router(state: AppState) -> Router {
         // org
         .route("/org/invites", post(org::create_invite).get(org::list_invites))
         .route("/org/invites/{id}", delete(org::delete_invite))
+        .route("/org/invites/accept", post(org::accept_invite))
         .route("/org/members/{user_id}/approve", post(org::approve))
         .route("/org/members/{user_id}", axum::routing::patch(org::update_member).delete(org::offboard))
         // attachments
@@ -193,6 +204,17 @@ impl VaultAccess {
     pub fn can_manage(&self) -> bool {
         self.kind == "project" && matches!(self.role.as_str(), "admin" | "manager")
     }
+    /// Sharing single items by email: the owner of a personal vault, a project's managers.
+    pub fn can_share(&self) -> bool {
+        self.kind == "personal" || self.can_manage()
+    }
+    pub fn require_share(&self) -> ApiResult<()> {
+        if self.can_share() {
+            Ok(())
+        } else {
+            Err(AppError::forbidden("only the owner of an item, or a manager of its project, can share it"))
+        }
+    }
     pub fn require_write(&self) -> ApiResult<()> {
         if self.can_write() {
             Ok(())
@@ -239,17 +261,44 @@ pub async fn vault_access(tx: &mut Tx, user: &AuthUser, vault_id: Uuid) -> ApiRe
     perm.map(|(role,)| VaultAccess { kind, role, key_version }).ok_or_else(AppError::not_found)
 }
 
-pub type ItemDbRow = (Uuid, Uuid, i64, i32, String, String, i64, i64, i64, Option<Uuid>, Option<Uuid>, Option<i64>);
+pub type ItemDbRow =
+    (Uuid, Uuid, i64, i32, String, String, i64, i64, i64, Option<Uuid>, Option<Uuid>, Option<i64>, Option<String>, i32);
 
-pub const ITEM_COLUMNS: &str =
-    "id, vault_id, version, key_version, wrapped_key, payload, revision, created_at, updated_at, created_by, updated_by, deleted_at";
+pub const ITEM_COLUMNS: &str = "id, vault_id, version, key_version, wrapped_key, payload, revision, created_at, updated_at, \
+     created_by, updated_by, deleted_at, share_key, share_key_version";
 
 pub fn item_json(r: &ItemDbRow) -> Value {
     json!({
         "id": r.0, "vault_id": r.1, "version": r.2, "key_version": r.3,
         "wrapped_key": r.4, "payload": r.5, "revision": r.6,
         "created_at": r.7, "updated_at": r.8, "created_by": r.9, "updated_by": r.10, "deleted_at": r.11,
+        "share_key": r.12, "share_key_version": r.13,
     })
+}
+
+/// Organizations of the people an item is shared with (the item's own org is left out).
+/// Collected inside the item's transaction, used with [`nudge_orgs`] after it commits.
+pub async fn share_recipient_orgs(tx: &mut Tx, item_id: Uuid, own_org: Uuid) -> ApiResult<Vec<Uuid>> {
+    let rows: Vec<(Uuid,)> = sqlx::query_as(
+        "SELECT DISTINCT u.org_id FROM item_shares s JOIN users u ON u.id = s.recipient_id WHERE s.item_id = $1 AND u.org_id <> $2",
+    )
+    .bind(item_id)
+    .bind(own_org)
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows.into_iter().map(|r| r.0).collect())
+}
+
+/// Tells clients in other organizations to pull: something shared with (or by) one of their
+/// members changed. Their sync cursor is their own org's revision, so that is what moves.
+pub async fn nudge_orgs(st: &AppState, orgs: &[Uuid]) -> ApiResult<()> {
+    for org in orgs {
+        let mut tx = st.org_tx(*org).await?;
+        let rev = bump_revision(&mut tx, *org).await?;
+        tx.commit().await?;
+        st.publish(*org, rev);
+    }
+    Ok(())
 }
 
 /// Validates a core `KeyGrant` and stores it (replacing an existing grant for the same slot).

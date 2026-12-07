@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use super::{item_json, ItemDbRow, ITEM_COLUMNS, Q};
+use super::{item_json, shares, ItemDbRow, ITEM_COLUMNS, Q};
 use crate::auth::AuthUser;
 use crate::error::ApiResult;
 use crate::state::AppState;
@@ -81,7 +81,10 @@ pub async fn sync(State(st): State<AppState>, user: AuthUser, Q(q): Q<SyncQuery>
             .bind(q.since)
             .fetch_all(&mut *tx)
             .await?;
+    // Who the items I can see are shared with, and (from any organization) what is shared with me.
+    let item_shares = shares::shares_for_vaults(&mut tx, &vault_ids).await?;
     tx.commit().await?;
+    let shared_items = shares::shared_with_me(&st, user.user_id).await?;
 
     Ok(Json(json!({
         "revision": revision,
@@ -105,5 +108,7 @@ pub async fn sync(State(st): State<AppState>, user: AuthUser, Q(q): Q<SyncQuery>
         })).collect::<Vec<_>>(),
         "items": items.iter().map(item_json).collect::<Vec<_>>(),
         "purged_item_ids": purged.into_iter().map(|p| p.0).collect::<Vec<_>>(),
+        "item_shares": item_shares,
+        "shared_items": shared_items,
     })))
 }

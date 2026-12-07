@@ -4,7 +4,7 @@
 //! Keys never cross this boundary. JS receives only what it must render, or the
 //! ciphertext it must send to the server. Wire formats are in `docs/api.md`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -13,7 +13,7 @@ use zeroize::Zeroizing;
 use crate::encoding::{b64, unb64, unb64_array, Aad};
 use crate::export::ExportEntry;
 use crate::generator::{PassphraseOptions, PasswordOptions};
-use crate::item::{self, EncryptedItem, Item, ItemData};
+use crate::item::{self, EncryptedItem, Item, ItemData, ShareKey};
 use crate::kdf::{self, Derived, KdfParams};
 use crate::keys::{random_bytes, SymKey};
 use crate::keyset::{EncryptedKeyset, PublicKeys, UnlockedKeyset};
@@ -72,6 +72,11 @@ pub struct ItemRow {
     pub updated_by: Option<String>,
     #[serde(default)]
     pub deleted_at: Option<i64>,
+    /// Shared items only: the share key wrapped by the vault key (see `item.rs`).
+    #[serde(default)]
+    pub share_key: Option<String>,
+    #[serde(default)]
+    pub share_key_version: u32,
 }
 
 impl ItemRow {
@@ -83,8 +88,50 @@ impl ItemRow {
             key_version: self.key_version,
             wrapped_key: self.wrapped_key.clone(),
             payload: self.payload.clone(),
+            share_key: self.share_key.clone(),
+            share_key_version: self.share_key_version,
         }
     }
+}
+
+/// One person an item is shared with, as the server lists it to those who can see the item.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShareRow {
+    pub id: String,
+    pub item_id: String,
+    pub recipient_email: String,
+    /// `None` until someone creates an account with that email address.
+    #[serde(default)]
+    pub recipient_id: Option<String>,
+    /// `viewer` or `editor`.
+    pub role: String,
+    /// Email of whoever shared it.
+    #[serde(default)]
+    pub shared_by: Option<String>,
+    #[serde(default)]
+    pub created_at: i64,
+    /// Version of the share key this person has been handed. 0: none yet.
+    #[serde(default)]
+    pub key_version: u32,
+    /// The recipient's public keys, once they have an account.
+    #[serde(default)]
+    pub public_keys: Option<PublicKeys>,
+}
+
+/// An item someone shared with me: its row, plus the grant that hands me its share key.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SharedItemRow {
+    pub share_id: String,
+    pub role: String,
+    /// Email of whoever shared it.
+    #[serde(default)]
+    pub shared_by: String,
+    #[serde(default)]
+    pub shared_at: i64,
+    pub grant: KeyGrant,
+    /// The grantor's public keys as the server reports them (see `sync_apply`).
+    pub grantor_public_keys: PublicKeys,
+    pub item: ItemRow,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -123,6 +170,12 @@ pub struct SyncPayload {
     pub items: Vec<ItemRow>,
     #[serde(default)]
     pub purged_item_ids: Vec<String>,
+    /// Every item shared with me. `None` in a partial payload: the list is then left alone.
+    #[serde(default)]
+    pub shared_items: Option<Vec<SharedItemRow>>,
+    /// Who the items I can see are shared with. `None` in a partial payload.
+    #[serde(default)]
+    pub item_shares: Option<Vec<ShareRow>>,
     /// Org signing key pinned on this device at first sight (TOFU). Must match.
     #[serde(default)]
     pub pinned_org_pk: Option<String>,
@@ -134,9 +187,22 @@ struct VaultState {
     keys: BTreeMap<u32, SymKey>,
 }
 
+/// How an item that is not in one of my vaults reached me.
+#[derive(Clone)]
+struct Incoming {
+    share_id: String,
+    role: String,
+    shared_by: String,
+    shared_at: i64,
+}
+
 struct CachedItem {
     row: ItemRow,
     item: Item,
+    /// The opened share key of a shared item.
+    share_key: Option<SymKey>,
+    /// Set when the item was shared with me, not reached through a vault.
+    incoming: Option<Incoming>,
 }
 
 struct OrgState {
@@ -162,6 +228,8 @@ pub struct Engine {
     /// Verified member identities: user_id -> (ed25519, x25519).
     verified_members: HashMap<String, ([u8; 32], [u8; 32])>,
     members: Vec<MemberRow>,
+    /// Who each item is shared with: item id -> shares.
+    shares: HashMap<String, Vec<ShareRow>>,
 }
 
 use crate::opaque::opaque_ke;
@@ -204,7 +272,6 @@ impl Engine {
         let a = &args;
         match method {
             // ---- account / auth ----
-            "generate_secret_key" => Ok(json!({ "secret_key": SecretKey::generate().format() })),
             "new_account_params" => Ok(json!({ "salt": b64(&random_bytes::<16>()), "kdf": KdfParams::DEFAULT })),
             "validate_secret_key" => Ok(json!({ "valid": SecretKey::parse(&arg::<String>(a, "secret_key")?).is_ok() })),
             "derive" => self.derive(a),
@@ -269,6 +336,12 @@ impl Engine {
             // ---- item writes ----
             "encrypt_item" => self.encrypt_item_req(a),
             "move_item" => self.move_item(a),
+
+            // ---- sharing single items by email ----
+            "share_item_prepare" => self.share_item_prepare(a),
+            "grant_item_share" => self.grant_item_share(a),
+            "rotate_item_share" => self.rotate_item_share(a),
+            "pending_item_shares" => self.pending_item_shares(),
 
             // ---- vault / org administration ----
             "create_vault" => self.create_vault(a),
@@ -347,15 +420,23 @@ impl Engine {
 
     fn derive(&mut self, a: &Value) -> Result<Value> {
         let password: Zeroizing<String> = Zeroizing::new(arg(a, "password")?);
-        let sk = SecretKey::parse(&arg::<String>(a, "secret_key")?)?;
+        // Only an account that still has a version 1 keyset passes its Secret Key.
+        let sk = match opt_arg::<String>(a, "secret_key")?.filter(|s| !s.trim().is_empty()) {
+            Some(s) => Some(SecretKey::parse(&s)?),
+            None => None,
+        };
         let salt: [u8; 16] = unb64_array(&arg::<String>(a, "salt")?)?;
         let params: KdfParams = arg(a, "kdf")?;
-        self.derived = Some(kdf::derive(&password, &sk, &salt, params)?);
+        self.derived = Some(kdf::derive(&password, sk.as_ref(), &salt, params)?);
         Ok(json!({}))
     }
 
+    fn derived(&self) -> Result<&Derived> {
+        self.derived.as_ref().ok_or(Error::Invalid("call derive first".into()))
+    }
+
     fn k_auth(&self) -> Result<Zeroizing<[u8; 32]>> {
-        Ok(self.derived.as_ref().ok_or(Error::Invalid("call derive first".into()))?.k_auth.clone())
+        Ok(self.derived()?.k_auth.clone())
     }
 
     fn opaque_register_start(&mut self) -> Result<Value> {
@@ -389,9 +470,9 @@ impl Engine {
         let email: String = arg(a, "email")?;
         let salt: [u8; 16] = unb64_array(&arg::<String>(a, "salt")?)?;
         let params: KdfParams = arg(a, "kdf")?;
-        let auk = self.derived.as_ref().ok_or(Error::Invalid("call derive first".into()))?.auk.clone();
+        let d = self.derived()?;
         let ks = UnlockedKeyset::generate(&user_id);
-        let enc = ks.encrypt(&auk, params, &salt);
+        let enc = ks.encrypt(&d.auk, d.keyset_version, params, &salt);
         let public = ks.public_keys();
 
         let mut bootstrap = Value::Null;
@@ -437,8 +518,11 @@ impl Engine {
 
     fn unlock(&mut self, a: &Value) -> Result<Value> {
         let enc: EncryptedKeyset = arg(a, "keyset")?;
-        let auk = self.derived.as_ref().ok_or(Error::Invalid("call derive first".into()))?.auk.clone();
-        let ks = enc.decrypt(&auk)?;
+        let d = self.derived()?;
+        if d.keyset_version != enc.version {
+            return Err(Error::Invalid("the keys were derived for a different keyset version".into()));
+        }
+        let ks = enc.decrypt(&d.auk)?;
         self.derived = None;
         let user_id = ks.user_id.clone();
         self.keyset = Some(ks);
@@ -446,13 +530,15 @@ impl Engine {
         Ok(json!({ "user_id": user_id }))
     }
 
-    /// Master password / Secret Key change: after `derive` with the new secrets and a
-    /// fresh salt, re-wrap the ASK only. Then re-register OPAQUE with the new K_auth.
+    /// New unlock secrets for the unlocked account (a master password change, or moving an
+    /// account off its Secret Key): after `derive` with the new secrets and a fresh salt,
+    /// re-wrap the ASK only. Then re-register OPAQUE with the new K_auth.
     fn rekey(&mut self, a: &Value) -> Result<Value> {
         let salt: [u8; 16] = unb64_array(&arg::<String>(a, "salt")?)?;
         let params: KdfParams = arg(a, "kdf")?;
-        let auk = self.derived.as_ref().ok_or(Error::Invalid("call derive first".into()))?.auk.clone();
-        Ok(json!({ "keyset": self.ks()?.encrypt(&auk, params, &salt) }))
+        params.validate()?;
+        let d = self.derived()?;
+        Ok(json!({ "keyset": self.ks()?.encrypt(&d.auk, d.keyset_version, params, &salt) }))
     }
 
     /// A new recovery code for the unlocked account. The server gets `auth` (it keeps a hash)
@@ -467,8 +553,7 @@ impl Engine {
         }))
     }
 
-    /// Account recovery: after `derive` with the new master password, a new Secret Key and a
-    /// fresh salt, open the keyset with the recovery code's copy of the ASK and wrap it again
+    /// Account recovery: after `derive` with the new master password and a fresh salt, open the keyset with the recovery code's copy of the ASK and wrap it again
     /// under the new secrets. Leaves the engine unlocked; OPAQUE is then registered again with
     /// the new K_auth. A wrong code fails here, before the server replaces anything.
     fn recover(&mut self, a: &Value) -> Result<Value> {
@@ -477,9 +562,9 @@ impl Engine {
         let salt: [u8; 16] = unb64_array(&arg::<String>(a, "salt")?)?;
         let params: KdfParams = arg(a, "kdf")?;
         params.validate()?;
-        let auk = self.derived.as_ref().ok_or(Error::Invalid("call derive first".into()))?.auk.clone();
+        let d = self.derived()?;
         let ks = enc.decrypt_with_wrapped_ask(&key.wrap_key(), &arg::<String>(a, "wrapped_ask")?, recovery::WRAP_CONTEXT)?;
-        let new = ks.encrypt(&auk, params, &salt);
+        let new = ks.encrypt(&d.auk, d.keyset_version, params, &salt);
         let user_id = ks.user_id.clone();
         self.keyset = Some(ks);
         self.install_personal_vault();
@@ -648,7 +733,7 @@ impl Engine {
             }
             // Forget items of vaults we no longer have.
             let vault_ids: Vec<String> = self.vaults.keys().cloned().collect();
-            self.items.retain(|_, c| vault_ids.contains(&c.row.vault_id));
+            self.items.retain(|_, c| c.incoming.is_some() || vault_ids.contains(&c.row.vault_id));
         }
 
         // 5. Items.
@@ -663,17 +748,82 @@ impl Engine {
                     continue;
                 }
             }
-            let Some(v) = self.vaults.get(&row.vault_id) else { continue };
-            let Some(key) = v.keys.get(&row.key_version) else {
-                failed += 1;
-                continue;
+            let enc = row.encrypted();
+            let opened = match self.vaults.get(&row.vault_id) {
+                Some(v) => match v.keys.get(&row.key_version) {
+                    Some(key) if enc.share_key_version > 0 => item::open_share_key(&enc, key)
+                        .and_then(|sk| item::decrypt_shared_item(&enc, &sk).map(|it| (it, Some(sk), None))),
+                    Some(key) => item::decrypt_item(&enc, key).map(|it| (it, None, None)),
+                    None => Err(Error::Locked),
+                },
+                // Not in one of my vaults: a new version of an item that was shared with me
+                // (the row a write through the share returns). Its share key is cached.
+                None => match self.items.get(&row.id).and_then(|c| c.incoming.clone().zip(c.share_key.clone())) {
+                    Some((incoming, sk)) => item::decrypt_shared_item(&enc, &sk).map(|it| (it, Some(sk), Some(incoming))),
+                    None => continue,
+                },
             };
-            match item::decrypt_item(&row.encrypted(), key) {
-                Ok(it) => {
+            match opened {
+                Ok((it, share_key, incoming)) => {
                     self.high_water.insert(row.id.clone(), row.version);
-                    self.items.insert(row.id.clone(), CachedItem { row, item: it });
+                    self.items.insert(row.id.clone(), CachedItem { row, item: it, share_key, incoming });
                 }
                 Err(_) => failed += 1,
+            }
+        }
+
+        // 6. Items other people shared with me: the full list, so one that is no longer in
+        //    it (access removed) goes away.
+        if let Some(shared) = p.shared_items {
+            let mut keep: HashSet<String> = HashSet::new();
+            for s in shared {
+                let row = s.item;
+                // I already reach this item through its vault; that access wins.
+                if self.vaults.contains_key(&row.vault_id) {
+                    continue;
+                }
+                keep.insert(row.id.clone());
+                if self.high_water.get(&row.id).is_some_and(|&hw| row.version < hw) {
+                    warnings.push(format!("server returned an older version of shared item {} (possible rollback)", row.id));
+                    continue;
+                }
+                // A colleague's signing key comes from their certificate. Someone outside my
+                // organization has no certificate I can check: their key is the one the server
+                // reports (trust on first use), and the signature is checked against that.
+                let grantor_pk = match self.verified_members.get(&s.grant.grantor_id) {
+                    Some((ed, _)) => Ok(*ed),
+                    None => unb64_array::<32>(&s.grantor_public_keys.ed25519),
+                };
+                let enc = row.encrypted();
+                let opened = grantor_pk.and_then(|pk| {
+                    if s.grant.keyring_id != item::share_keyring(&row.id) || s.grant.key_version != row.share_key_version || row.share_key_version == 0 {
+                        return Err(Error::Invalid("grant does not match the shared item".into()));
+                    }
+                    let ks = self.ks()?;
+                    let sk = s.grant.open(&my_id, &ks.enc_sk, Some(&pk))?;
+                    item::decrypt_shared_item(&enc, &sk).map(|it| (it, sk))
+                });
+                match opened {
+                    Ok((it, sk)) => {
+                        self.high_water.insert(row.id.clone(), row.version);
+                        let incoming = Incoming { share_id: s.share_id, role: s.role, shared_by: s.shared_by, shared_at: s.shared_at };
+                        self.items.insert(row.id.clone(), CachedItem { row, item: it, share_key: Some(sk), incoming: Some(incoming) });
+                    }
+                    Err(_) => {
+                        // Keep nothing I cannot open (e.g. the key was replaced and not handed on yet).
+                        keep.remove(&row.id);
+                        failed += 1;
+                    }
+                }
+            }
+            self.items.retain(|id, c| c.incoming.is_none() || keep.contains(id));
+        }
+
+        // 7. Who my items are shared with.
+        if let Some(shares) = p.item_shares {
+            self.shares.clear();
+            for s in shares {
+                self.shares.entry(s.item_id.clone()).or_default().push(s);
             }
         }
         if failed > 0 {
@@ -743,7 +893,19 @@ impl Engine {
             "updated_at": c.row.updated_at,
             "deleted_at": c.row.deleted_at,
             "expires_at": it.expires_at,
+            "shared_in": c.incoming.is_some(),
+            "shared_by": c.incoming.as_ref().map(|i| i.shared_by.clone()),
+            "share_count": if c.incoming.is_some() { 0 } else { self.shares.get(&c.row.id).map_or(0, Vec::len) },
         })
+    }
+
+    /// Whether I may share this item, change who it is shared with, or take access away:
+    /// my own personal items, and project items I manage.
+    fn can_share(&self, c: &CachedItem) -> bool {
+        c.incoming.is_none()
+            && self.vaults.get(&c.row.vault_id).is_some_and(|v| {
+                v.keys.contains_key(&v.row.key_version) && matches!(v.row.role.as_deref(), Some("owner" | "manager"))
+            })
     }
 
     fn list_items(&self, a: &Value) -> Result<Value> {
@@ -754,6 +916,8 @@ impl Engine {
         let kind: Option<String> = opt_arg(a, "type")?;
         let tag: Option<String> = opt_arg(a, "tag")?;
         let ids: Option<Vec<String>> = opt_arg(a, "ids")?;
+        // "in": shared with me. "out": mine, shared with someone.
+        let shared: Option<String> = opt_arg(a, "shared")?;
         let trash = opt_arg::<bool>(a, "trash")?.unwrap_or(false);
         let terms: Vec<&str> = query.split_whitespace().collect();
 
@@ -770,6 +934,11 @@ impl Engine {
             .filter(|c| kind.as_ref().is_none_or(|k| c.item.data.type_name() == k))
             .filter(|c| tag.as_ref().is_none_or(|t| c.item.tags.contains(t)))
             .filter(|c| ids.as_ref().is_none_or(|ids| ids.contains(&c.row.id)))
+            .filter(|c| match shared.as_deref() {
+                Some("in") => c.incoming.is_some(),
+                Some("out") => c.incoming.is_none() && self.shares.get(&c.row.id).is_some_and(|s| !s.is_empty()),
+                _ => true,
+            })
             .filter_map(|c| {
                 if terms.is_empty() {
                     return Some((0, c));
@@ -828,7 +997,16 @@ impl Engine {
             "version": c.row.version,
             "item": c.item,
             "copy_only": vault.map(|v| v.row.copy_only).unwrap_or(false),
-            "role": vault.and_then(|v| v.row.role.clone()),
+            // An item shared with me has no vault on my side: its share decides what I may do.
+            "role": match &c.incoming {
+                Some(i) => Some(if i.role == "editor" { "member".to_string() } else { "read_only".to_string() }),
+                None => vault.and_then(|v| v.row.role.clone()),
+            },
+            "shared_in": c.incoming.as_ref().map(|i| json!({
+                "share_id": i.share_id, "role": i.role, "shared_by": i.shared_by, "shared_at": i.shared_at,
+            })),
+            "shares": if c.incoming.is_some() { json!([]) } else { json!(self.shares.get(&c.row.id).cloned().unwrap_or_default()) },
+            "can_share": self.can_share(c),
             "created_at": c.row.created_at,
             "updated_at": c.row.updated_at,
             "created_by": creator(&c.row.created_by),
@@ -854,32 +1032,147 @@ impl Engine {
         let now: i64 = arg(a, "now")?;
         validate_item(&new_item)?;
         let existing_id: Option<String> = opt_arg(a, "item_id")?;
-        let (item_id, version, expected, item) = match existing_id.and_then(|id| self.items.get(&id).map(|c| (id, c))) {
-            Some((id, c)) => (id, c.row.version + 1, Some(c.row.version), Item::apply_update(&c.item, new_item, now)),
+        let existing = existing_id.and_then(|id| self.items.get(&id).map(|c| (id, c)));
+        let (item_id, version, expected, item) = match &existing {
+            Some((id, c)) => (id.clone(), c.row.version + 1, Some(c.row.version), Item::apply_update(&c.item, new_item, now)),
             None => (opt_arg::<String>(a, "new_id")?.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()), 1, None, new_item),
         };
-        let (key, kv) = self.vault_current_key(&vault_id)?;
-        let enc = item::encrypt_item(&item, &key, &vault_id, &item_id, version, kv)?;
-        Ok(json!({
-            "id": enc.id,
-            "vault_id": enc.vault_id,
-            "version": enc.version,
-            "key_version": enc.key_version,
-            "wrapped_key": enc.wrapped_key,
-            "payload": enc.payload,
-            "expected_version": expected,
-        }))
+        let prev = existing.map(|(_, c)| c);
+        if let Some((c, incoming)) = prev.and_then(|c| c.incoming.as_ref().map(|i| (c, i))) {
+            // Shared with me: written under the share key, into the vault it lives in.
+            if incoming.role != "editor" {
+                return Err(Error::Invalid("this item was shared with you to view, not to edit".into()));
+            }
+            let key = c.share_key.as_ref().ok_or(Error::Locked)?;
+            let share = ShareKey { key, version: c.row.share_key_version, wrapped: c.row.share_key.clone() };
+            let enc = item::encrypt_shared_item(&item, share, &c.row.vault_id, &item_id, version, c.row.key_version)?;
+            let mut req = write_req(&enc, expected);
+            req["share_id"] = json!(incoming.share_id);
+            return Ok(req);
+        }
+        let enc = self.encrypt_in_vault(&item, prev, &vault_id, &item_id, version)?;
+        Ok(write_req(&enc, expected))
+    }
+
+    /// Encrypts a version of an item I reach through its vault. A shared item keeps its
+    /// share key, wrapped again by the (current) key of the vault it is written to.
+    fn encrypt_in_vault(&self, item: &Item, prev: Option<&CachedItem>, vault_id: &str, item_id: &str, version: u64) -> Result<EncryptedItem> {
+        let (key, kv) = self.vault_current_key(vault_id)?;
+        match prev.and_then(|c| c.share_key.as_ref().map(|sk| (sk, c.row.share_key_version))) {
+            Some((sk, skv)) => {
+                let wrapped = item::wrap_share_key(sk, &key, vault_id, item_id, kv, skv);
+                item::encrypt_shared_item(item, ShareKey { key: sk, version: skv, wrapped: Some(wrapped) }, vault_id, item_id, version, kv)
+            }
+            None => item::encrypt_item(item, &key, vault_id, item_id, version, kv),
+        }
     }
 
     fn move_item(&self, a: &Value) -> Result<Value> {
         let c = self.cached(&arg::<String>(a, "id")?)?;
+        if c.incoming.is_some() {
+            return Err(Error::Invalid("an item that was shared with you cannot be moved".into()));
+        }
         let to: String = arg(a, "to_vault_id")?;
-        let (key, kv) = self.vault_current_key(&to)?;
-        let enc = item::encrypt_item(&c.item, &key, &to, &c.row.id, c.row.version + 1, kv)?;
-        Ok(json!({
-            "id": enc.id, "vault_id": enc.vault_id, "version": enc.version, "key_version": enc.key_version,
-            "wrapped_key": enc.wrapped_key, "payload": enc.payload, "expected_version": c.row.version,
-        }))
+        let enc = self.encrypt_in_vault(&c.item, Some(c), &to, &c.row.id, c.row.version + 1)?;
+        Ok(write_req(&enc, Some(c.row.version)))
+    }
+
+    // ------------------------------------------------------------------ sharing single items
+
+    /// An item of mine that I may share (see `can_share`).
+    fn shareable(&self, id: &str) -> Result<&CachedItem> {
+        let c = self.cached(id)?;
+        if !self.can_share(c) {
+            return Err(Error::Invalid("only the owner of an item, or a manager of its project, can share it".into()));
+        }
+        Ok(c)
+    }
+
+    /// A new version of the item under a new share key. The content does not change.
+    fn rekey_shared(&self, c: &CachedItem, share_key: &SymKey, share_key_version: u32) -> Result<EncryptedItem> {
+        let (vault_key, kv) = self.vault_current_key(&c.row.vault_id)?;
+        let wrapped = item::wrap_share_key(share_key, &vault_key, &c.row.vault_id, &c.row.id, kv, share_key_version);
+        let share = ShareKey { key: share_key, version: share_key_version, wrapped: Some(wrapped) };
+        item::encrypt_shared_item(&c.item, share, &c.row.vault_id, &c.row.id, c.row.version + 1, kv)
+    }
+
+    /// Before the first share: gives the item a share key. Returns the PUT /items body, or
+    /// `item: null` when it already has one. The key is usable once the server's row comes
+    /// back through `sync_apply`.
+    fn share_item_prepare(&self, a: &Value) -> Result<Value> {
+        let c = self.shareable(&arg::<String>(a, "item_id")?)?;
+        if c.share_key.is_some() {
+            return Ok(json!({ "item": null }));
+        }
+        let enc = self.rekey_shared(c, &SymKey::generate(), 1)?;
+        Ok(json!({ "item": write_req(&enc, Some(c.row.version)) }))
+    }
+
+    /// The recipient's encryption key. A colleague's comes from their certificate; anyone
+    /// else's is the one the server reports for their account.
+    fn share_recipient_key(&self, user_id: &str, public_keys: &PublicKeys) -> Result<[u8; 32]> {
+        match self.verified_members.get(user_id) {
+            Some((_, x)) => Ok(*x),
+            None => unb64_array(&public_keys.x25519),
+        }
+    }
+
+    /// Hands the item's share key to one recipient.
+    fn grant_item_share(&self, a: &Value) -> Result<Value> {
+        let ks = self.ks()?;
+        let c = self.shareable(&arg::<String>(a, "item_id")?)?;
+        let user_id: String = arg(a, "user_id")?;
+        let share_key = c.share_key.as_ref().ok_or(Error::Invalid("prepare the item for sharing first".into()))?;
+        let x = self.share_recipient_key(&user_id, &arg::<PublicKeys>(a, "public_keys")?)?;
+        let grant = KeyGrant::create(share_key, &item::share_keyring(&c.row.id), c.row.share_key_version, &user_id, &x, &ks.user_id, &ks.sign_sk)?;
+        Ok(serde_json::to_value(grant)?)
+    }
+
+    /// After someone's access is taken away: a new share key, handed to those who remain.
+    /// Returns the PUT /items body, with `share_grants` for the remaining recipients.
+    fn rotate_item_share(&self, a: &Value) -> Result<Value> {
+        #[derive(Deserialize)]
+        struct Recipient {
+            share_id: String,
+            user_id: String,
+            public_keys: PublicKeys,
+        }
+        let ks = self.ks()?;
+        let c = self.shareable(&arg::<String>(a, "item_id")?)?;
+        if c.share_key.is_none() {
+            return Err(Error::Invalid("item is not shared".into()));
+        }
+        let recipients: Vec<Recipient> = arg(a, "recipients")?;
+        let new_version = c.row.share_key_version + 1;
+        let new_key = SymKey::generate();
+        let enc = self.rekey_shared(c, &new_key, new_version)?;
+        let mut grants = Vec::new();
+        for r in &recipients {
+            let x = self.share_recipient_key(&r.user_id, &r.public_keys)?;
+            let grant = KeyGrant::create(&new_key, &item::share_keyring(&c.row.id), new_version, &r.user_id, &x, &ks.user_id, &ks.sign_sk)?;
+            grants.push(json!({ "share_id": r.share_id, "grant": grant }));
+        }
+        let mut req = write_req(&enc, Some(c.row.version));
+        req["share_grants"] = json!(grants);
+        Ok(req)
+    }
+
+    /// Shares still waiting for their key that I can complete now: the recipient has an
+    /// account (so a public key) and I hold the item's share key.
+    fn pending_item_shares(&self) -> Result<Value> {
+        self.ks()?;
+        let mut out = Vec::new();
+        for (item_id, shares) in &self.shares {
+            let Some(c) = self.items.get(item_id).filter(|c| c.share_key.is_some() && self.can_share(c)) else { continue };
+            for s in shares {
+                if let (Some(user_id), Some(pk)) = (&s.recipient_id, &s.public_keys) {
+                    if s.key_version != c.row.share_key_version {
+                        out.push(json!({ "item_id": item_id, "share_id": s.id, "user_id": user_id, "public_keys": pk }));
+                    }
+                }
+            }
+        }
+        Ok(json!(out))
     }
 
     // ------------------------------------------------------------------ vaults & org
@@ -979,7 +1272,10 @@ impl Engine {
         for c in self.items.values().filter(|c| c.row.vault_id == vault_id) {
             let old_key = v.keys.get(&c.row.key_version).ok_or(Error::Locked)?;
             let r = item::rewrap_item_key(&c.row.encrypted(), old_key, &new_key, new_version)?;
-            items.push(json!({ "id": r.id, "version": r.version, "key_version": r.key_version, "wrapped_key": r.wrapped_key }));
+            items.push(json!({
+                "id": r.id, "version": r.version, "key_version": r.key_version, "wrapped_key": r.wrapped_key,
+                "share_key": r.share_key,
+            }));
         }
         let req = json!({
             "key_version": new_version,
@@ -1163,6 +1459,7 @@ impl Engine {
                 let location = match (client, v) {
                     (Some(cl), Some(v)) => format!("{cl} / {}", v.name),
                     (None, Some(v)) => v.name.clone(),
+                    _ if c.incoming.is_some() => "Shared with me".into(),
                     _ => String::new(),
                 };
                 ExportEntry { location, item: c.item.clone() }
@@ -1171,6 +1468,21 @@ impl Engine {
         out.sort_by(|a, b| (&a.location, &a.item.title).cmp(&(&b.location, &b.item.title)));
         Ok(out)
     }
+}
+
+/// The body of PUT /items for an encrypted item.
+fn write_req(enc: &EncryptedItem, expected_version: Option<u64>) -> Value {
+    json!({
+        "id": enc.id,
+        "vault_id": enc.vault_id,
+        "version": enc.version,
+        "key_version": enc.key_version,
+        "wrapped_key": enc.wrapped_key,
+        "payload": enc.payload,
+        "share_key": enc.share_key,
+        "share_key_version": enc.share_key_version,
+        "expected_version": expected_version,
+    })
 }
 
 fn validate_item(item: &Item) -> Result<()> {
@@ -1198,19 +1510,24 @@ mod tests {
 
     const NOW: i64 = 1_800_000_000;
 
+    const PW: &str = "Correct-Horse-Battery-9";
+
     /// Run signup through the engine (founding user creates the org).
-    fn signup(e: &mut Engine, user_id: &str, email: &str, org: Option<&str>) -> (Value, String, Value) {
-        let sk = e.call("generate_secret_key", json!({})).unwrap()["secret_key"].as_str().unwrap().to_string();
+    fn signup(e: &mut Engine, user_id: &str, email: &str, org: Option<&str>) -> (Value, Value) {
+        signup_with(e, user_id, email, org, None)
+    }
+
+    /// `secret_key`: sign up the way accounts did before the Secret Key was retired.
+    fn signup_with(e: &mut Engine, user_id: &str, email: &str, org: Option<&str>, secret_key: Option<&str>) -> (Value, Value) {
         let params = e.call("new_account_params", json!({})).unwrap();
-        e.call("derive", json!({"password": "Correct-Horse-Battery-9", "secret_key": sk, "salt": params["salt"], "kdf": params["kdf"]}))
-            .unwrap();
+        e.call("derive", json!({"password": PW, "secret_key": secret_key, "salt": params["salt"], "kdf": params["kdf"]})).unwrap();
         let out = e
             .call(
                 "create_account",
                 json!({"user_id": user_id, "email": email, "salt": params["salt"], "kdf": params["kdf"], "create_org_id": org, "now": NOW}),
             )
             .unwrap();
-        (out["keyset"].clone(), sk, out["org_bootstrap"].clone())
+        (out["keyset"].clone(), out["org_bootstrap"].clone())
     }
 
     fn login_item(title: &str, url: &str, pw: &str) -> Value {
@@ -1227,20 +1544,19 @@ mod tests {
     }
 
     #[test]
-    fn recovery_code_replaces_password_and_secret_key() {
+    fn recovery_code_replaces_password() {
         let mut e = Engine::new();
-        let (keyset, old_sk, _) = signup(&mut e, "u1", "a@arevei.com", None);
+        let (keyset, _) = signup(&mut e, "u1", "a@arevei.com", None);
         let req = e.call("encrypt_item", json!({"vault_id": "u1", "item": login_item("GitHub", "https://github.com", "pw1"), "now": NOW})).unwrap();
         let rc = e.call("create_recovery_code", json!({})).unwrap();
         let code = rc["recovery_code"].as_str().unwrap().to_string();
         assert_eq!(e.call("recovery_auth", json!({"recovery_code": code})).unwrap()["auth"], rc["auth"]);
         assert!(matches!(Engine::new().call("create_recovery_code", json!({})), Err(Error::Locked)));
 
-        // A new browser: no master password, no Secret Key, only the recovery code.
+        // A new browser: no master password, only the recovery code.
         let mut e2 = Engine::new();
-        let sk2 = e2.call("generate_secret_key", json!({})).unwrap()["secret_key"].as_str().unwrap().to_string();
         let p2 = e2.call("new_account_params", json!({})).unwrap();
-        e2.call("derive", json!({"password": "A-Brand-New-Passphrase-7", "secret_key": sk2, "salt": p2["salt"], "kdf": p2["kdf"]})).unwrap();
+        e2.call("derive", json!({"password": "A-Brand-New-Passphrase-7", "salt": p2["salt"], "kdf": p2["kdf"]})).unwrap();
         let wrong = e2.call("create_recovery_code", json!({}));
         assert!(wrong.is_err());
         let other = RecoveryKey::generate().format();
@@ -1256,17 +1572,18 @@ mod tests {
 
         // The new secrets unlock the new keyset; the old ones no longer do.
         let mut e3 = Engine::new();
-        e3.call("derive", json!({"password": "A-Brand-New-Passphrase-7", "secret_key": sk2, "salt": p2["salt"], "kdf": p2["kdf"]})).unwrap();
+        e3.call("derive", json!({"password": "A-Brand-New-Passphrase-7", "salt": p2["salt"], "kdf": p2["kdf"]})).unwrap();
         e3.call("unlock", json!({"keyset": out["keyset"]})).unwrap();
         let mut e4 = Engine::new();
-        e4.call("derive", json!({"password": "Correct-Horse-Battery-9", "secret_key": old_sk, "salt": p2["salt"], "kdf": p2["kdf"]})).unwrap();
+        e4.call("derive", json!({"password": PW, "salt": p2["salt"], "kdf": p2["kdf"]})).unwrap();
         assert!(e4.call("unlock", json!({"keyset": out["keyset"]})).is_err());
     }
 
     #[test]
     fn signup_lock_unlock_and_personal_items() {
         let mut e = Engine::new();
-        let (keyset, sk, _) = signup(&mut e, "u1", "a@arevei.com", None);
+        let (keyset, _) = signup(&mut e, "u1", "a@arevei.com", None);
+        assert_eq!(keyset["version"], 2);
         let req = e.call("encrypt_item", json!({"vault_id": "u1", "item": login_item("GitHub", "https://github.com", "pw1"), "now": NOW})).unwrap();
         assert!(req["expected_version"].is_null());
         e.call("sync_apply", json!({"items": [row_from_req(&req, "u1")]})).unwrap();
@@ -1277,7 +1594,7 @@ mod tests {
 
         // Unlock in a "second browser" with the same secrets.
         let mut e2 = Engine::new();
-        e2.call("derive", json!({"password": "Correct-Horse-Battery-9", "secret_key": sk, "salt": keyset["salt"], "kdf": keyset["kdf"]})).unwrap();
+        e2.call("derive", json!({"password": PW, "salt": keyset["salt"], "kdf": keyset["kdf"]})).unwrap();
         e2.call("unlock", json!({"keyset": keyset})).unwrap();
         e2.call("sync_apply", json!({"items": [row_from_req(&req, "u1")]})).unwrap();
         let id = req["id"].as_str().unwrap();
@@ -1286,8 +1603,167 @@ mod tests {
 
         // Wrong password fails.
         let mut e3 = Engine::new();
-        e3.call("derive", json!({"password": "wrong", "secret_key": sk, "salt": keyset["salt"], "kdf": keyset["kdf"]})).unwrap();
+        e3.call("derive", json!({"password": "wrong", "salt": keyset["salt"], "kdf": keyset["kdf"]})).unwrap();
         assert!(e3.call("unlock", json!({"keyset": keyset})).is_err());
+    }
+
+    /// An account from before the Secret Key was retired: it still opens with both secrets,
+    /// and is then re-wrapped so the master password alone opens it.
+    #[test]
+    fn legacy_secret_key_account_upgrades() {
+        let sk = SecretKey::generate().format();
+        let mut e = Engine::new();
+        let (keyset, _) = signup_with(&mut e, "u1", "a@arevei.com", None, Some(&sk));
+        assert_eq!(keyset["version"], 1);
+        assert_eq!(e.call("validate_secret_key", json!({"secret_key": sk})).unwrap()["valid"], true);
+        let req = e.call("encrypt_item", json!({"vault_id": "u1", "item": login_item("GitHub", "https://github.com", "pw1"), "now": NOW})).unwrap();
+
+        // The password alone does not open a version 1 keyset, and a wrong Secret Key does not either.
+        let mut locked = Engine::new();
+        locked.call("derive", json!({"password": PW, "salt": keyset["salt"], "kdf": keyset["kdf"]})).unwrap();
+        assert!(locked.call("unlock", json!({"keyset": keyset})).is_err());
+        locked.call("derive", json!({"password": PW, "secret_key": SecretKey::generate().format(), "salt": keyset["salt"], "kdf": keyset["kdf"]})).unwrap();
+        assert!(locked.call("unlock", json!({"keyset": keyset})).is_err());
+        assert!(locked.call("derive", json!({"password": PW, "secret_key": "AV1-nonsense", "salt": keyset["salt"], "kdf": keyset["kdf"]})).is_err());
+
+        // Sign in the old way one last time, then re-wrap under the password alone.
+        let mut e2 = Engine::new();
+        e2.call("derive", json!({"password": PW, "secret_key": sk, "salt": keyset["salt"], "kdf": keyset["kdf"]})).unwrap();
+        e2.call("unlock", json!({"keyset": keyset})).unwrap();
+        let p = e2.call("new_account_params", json!({})).unwrap();
+        e2.call("derive", json!({"password": PW, "salt": p["salt"], "kdf": p["kdf"]})).unwrap();
+        let upgraded = e2.call("rekey", json!({"salt": p["salt"], "kdf": p["kdf"]})).unwrap()["keyset"].clone();
+        assert_eq!(upgraded["version"], 2);
+        assert_eq!(upgraded["public_keys"], keyset["public_keys"]);
+
+        let mut e3 = Engine::new();
+        e3.call("derive", json!({"password": PW, "salt": upgraded["salt"], "kdf": upgraded["kdf"]})).unwrap();
+        e3.call("unlock", json!({"keyset": upgraded})).unwrap();
+        e3.call("sync_apply", json!({"items": [row_from_req(&req, "u1")]})).unwrap();
+        assert_eq!(e3.call("get_item", json!({"id": req["id"]})).unwrap()["item"]["data"]["password"], "pw1");
+        // The Secret Key no longer has any part in it.
+        let mut e4 = Engine::new();
+        e4.call("derive", json!({"password": PW, "secret_key": sk, "salt": upgraded["salt"], "kdf": upgraded["kdf"]})).unwrap();
+        assert!(e4.call("unlock", json!({"keyset": upgraded})).is_err());
+    }
+
+    /// Alice shares one personal item with Bob, who has his own account in another
+    /// organization: view, edit, then access taken away.
+    #[test]
+    fn item_sharing_across_accounts() {
+        let mut alice = Engine::new();
+        signup(&mut alice, "alice", "alice@a.com", Some("org-a"));
+        let mut bob = Engine::new();
+        signup(&mut bob, "bob", "bob@b.com", Some("org-b"));
+        let alice_pk = alice.call("my_fingerprint", json!({})).unwrap()["public_keys"].clone();
+        let bob_pk = bob.call("my_fingerprint", json!({})).unwrap()["public_keys"].clone();
+
+        let v1 = alice.call("encrypt_item", json!({"vault_id": "alice", "item": login_item("Netflix", "https://netflix.com", "pw1"), "now": NOW})).unwrap();
+        let other = alice.call("encrypt_item", json!({"vault_id": "alice", "item": login_item("Bank", "https://bank.com", "private"), "now": NOW})).unwrap();
+        alice.call("sync_apply", json!({"items": [row_from_req(&v1, "alice"), row_from_req(&other, "alice")]})).unwrap();
+        let id = v1["id"].as_str().unwrap().to_string();
+        assert_eq!(alice.call("get_item", json!({"id": id})).unwrap()["can_share"], true);
+        assert!(alice.call("grant_item_share", json!({"item_id": id, "user_id": "bob", "public_keys": bob_pk})).is_err());
+
+        // First share: the item gets a share key (a new version, same content).
+        let v2 = alice.call("share_item_prepare", json!({"item_id": id})).unwrap()["item"].clone();
+        assert_eq!(v2["version"], 2);
+        assert_eq!(v2["share_key_version"], 1);
+        assert!(v2["share_key"].is_string());
+        alice.call("sync_apply", json!({"items": [row_from_req(&v2, "alice")]})).unwrap();
+        assert!(alice.call("share_item_prepare", json!({"item_id": id})).unwrap()["item"].is_null());
+        assert_eq!(alice.call("get_item", json!({"id": id})).unwrap()["item"]["data"]["password"], "pw1");
+
+        // The server lists the share without a key yet; Alice's client completes it.
+        let share = |key_version: u32, role: &str| json!({
+            "id": "s1", "item_id": id, "recipient_email": "bob@b.com", "recipient_id": "bob", "role": role,
+            "shared_by": "alice@a.com", "created_at": NOW, "key_version": key_version, "public_keys": bob_pk,
+        });
+        alice.call("sync_apply", json!({"item_shares": [share(0, "viewer")]})).unwrap();
+        let pending = alice.call("pending_item_shares", json!({})).unwrap();
+        assert_eq!(pending.as_array().unwrap().len(), 1);
+        let grant = alice.call("grant_item_share", json!({"item_id": id, "user_id": "bob", "public_keys": bob_pk})).unwrap();
+        assert_eq!(grant["keyring_id"], format!("item:{id}"));
+        alice.call("sync_apply", json!({"item_shares": [share(1, "viewer")]})).unwrap();
+        assert!(alice.call("pending_item_shares", json!({})).unwrap().as_array().unwrap().is_empty());
+        let mine = alice.call("list_items", json!({"shared": "out"})).unwrap();
+        assert_eq!(mine.as_array().unwrap().len(), 1);
+        assert_eq!(mine[0]["share_count"], 1);
+        assert_eq!(alice.call("get_item", json!({"id": id})).unwrap()["shares"][0]["recipient_email"], "bob@b.com");
+
+        // Bob sees exactly that item, read-only.
+        let incoming = |row: &Value, grant: &Value, role: &str| json!({
+            "share_id": "s1", "role": role, "shared_by": "alice@a.com", "shared_at": NOW,
+            "grant": grant, "grantor_public_keys": alice_pk, "item": row,
+        });
+        let r = bob.call("sync_apply", json!({"shared_items": [incoming(&row_from_req(&v2, "alice"), &grant, "viewer")]})).unwrap();
+        assert!(r["warnings"].as_array().unwrap().is_empty(), "{r}");
+        let list = bob.call("list_items", json!({"shared": "in"})).unwrap();
+        assert_eq!(list.as_array().unwrap().len(), 1);
+        assert_eq!(list[0]["shared_by"], "alice@a.com");
+        assert_eq!(bob.call("list_items", json!({})).unwrap().as_array().unwrap().len(), 1);
+        let got = bob.call("get_item", json!({"id": id})).unwrap();
+        assert_eq!(got["item"]["data"]["password"], "pw1");
+        assert_eq!(got["role"], "read_only");
+        assert_eq!(got["can_share"], false);
+        assert_eq!(got["shared_in"]["shared_by"], "alice@a.com");
+        assert!(bob.call("encrypt_item", json!({"vault_id": "alice", "item_id": id, "item": login_item("Netflix", "https://netflix.com", "x"), "now": NOW})).is_err());
+        assert!(bob.call("move_item", json!({"id": id, "to_vault_id": "bob"})).is_err());
+        assert!(bob.call("grant_item_share", json!({"item_id": id, "user_id": "carol", "public_keys": bob_pk})).is_err());
+        // Autofill offers it like any other login.
+        assert_eq!(bob.call("match_url", json!({"url": "https://www.netflix.com/login"})).unwrap()["matches"].as_array().unwrap().len(), 1);
+
+        // A grant signed by someone else, or for another item, opens nothing.
+        let mut forged = grant.clone();
+        forged["grantor_id"] = json!("mallory");
+        let mut fresh = Engine::new();
+        signup(&mut fresh, "bob", "bob@b.com", None);
+        let r = fresh.call("sync_apply", json!({"shared_items": [incoming(&row_from_req(&v2, "alice"), &forged, "viewer")]})).unwrap();
+        assert!(r.to_string().contains("could not be decrypted"), "{r}");
+
+        // As an editor Bob writes version 3 without ever holding Alice's vault key.
+        bob.call("sync_apply", json!({"shared_items": [incoming(&row_from_req(&v2, "alice"), &grant, "editor")]})).unwrap();
+        assert_eq!(bob.call("get_item", json!({"id": id})).unwrap()["role"], "member");
+        let v3 = bob.call("encrypt_item", json!({"vault_id": "alice", "item_id": id, "item": login_item("Netflix", "https://netflix.com", "pw2"), "now": NOW})).unwrap();
+        assert_eq!(v3["version"], 3);
+        assert_eq!(v3["share_id"], "s1");
+        assert_eq!(v3["share_key"], v2["share_key"]);
+        // The row the server returns updates Bob's copy, and Alice reads his change.
+        bob.call("sync_apply", json!({"items": [row_from_req(&v3, "bob")]})).unwrap();
+        assert_eq!(bob.call("get_item", json!({"id": id})).unwrap()["item"]["data"]["password"], "pw2");
+        alice.call("sync_apply", json!({"items": [row_from_req(&v3, "bob")]})).unwrap();
+        let got = alice.call("get_item", json!({"id": id})).unwrap();
+        assert_eq!(got["item"]["data"]["password"], "pw2");
+        assert_eq!(got["item"]["password_history"][0]["value"], "pw1");
+
+        // Alice edits: same share key, Bob follows.
+        let v4 = alice.call("encrypt_item", json!({"vault_id": "alice", "item_id": id, "item": login_item("Netflix", "https://netflix.com", "pw3"), "now": NOW})).unwrap();
+        assert_eq!(v4["share_key_version"], 1);
+        assert!(v4["share_id"].is_null());
+        alice.call("sync_apply", json!({"items": [row_from_req(&v4, "alice")]})).unwrap();
+        bob.call("sync_apply", json!({"shared_items": [incoming(&row_from_req(&v4, "alice"), &grant, "editor")]})).unwrap();
+        assert_eq!(bob.call("get_item", json!({"id": id})).unwrap()["item"]["data"]["password"], "pw3");
+
+        // Access taken away: the share key is replaced, and the list Bob gets is empty.
+        let v5 = alice.call("rotate_item_share", json!({"item_id": id, "recipients": []})).unwrap();
+        assert_eq!(v5["share_key_version"], 2);
+        assert!(v5["share_grants"].as_array().unwrap().is_empty());
+        alice.call("sync_apply", json!({"items": [row_from_req(&v5, "alice")], "item_shares": []})).unwrap();
+        assert_eq!(alice.call("get_item", json!({"id": id})).unwrap()["item"]["data"]["password"], "pw3");
+        assert!(alice.call("list_items", json!({"shared": "out"})).unwrap().as_array().unwrap().is_empty());
+        // Even if the server kept sending the row, the old key no longer opens it.
+        let r = bob.call("sync_apply", json!({"shared_items": [incoming(&row_from_req(&v5, "alice"), &grant, "editor")]})).unwrap();
+        assert!(r.to_string().contains("could not be decrypted"), "{r}");
+        assert!(bob.call("get_item", json!({"id": id})).is_err());
+        bob.call("sync_apply", json!({"shared_items": []})).unwrap();
+        assert!(bob.call("list_items", json!({})).unwrap().as_array().unwrap().is_empty());
+
+        // Rotation hands the new key to whoever stays.
+        let v6 = alice.call("rotate_item_share", json!({"item_id": id, "recipients": [{"share_id": "s1", "user_id": "bob", "public_keys": bob_pk}]})).unwrap();
+        assert_eq!(v6["share_key_version"], 3);
+        let regrant = v6["share_grants"][0]["grant"].clone();
+        bob.call("sync_apply", json!({"shared_items": [incoming(&row_from_req(&v6, "alice"), &regrant, "viewer")]})).unwrap();
+        assert_eq!(bob.call("get_item", json!({"id": id})).unwrap()["item"]["data"]["password"], "pw3");
     }
 
     #[test]
@@ -1341,7 +1817,7 @@ mod tests {
     #[test]
     fn org_sharing_and_rotation() {
         let mut owner = Engine::new();
-        let (_, _, boot) = signup(&mut owner, "owner", "owner@arevei.com", Some("org1"));
+        let (_, boot) = signup(&mut owner, "owner", "owner@arevei.com", Some("org1"));
         let org = json!({"id": "org1", "org_sign_pk": boot["org_sign_pk"], "org_secrets": boot["org_secrets"]});
         let owner_pk = owner.call("my_fingerprint", json!({})).unwrap()["public_keys"].clone();
         let mut members = vec![json!({"user_id": "owner", "email": "owner@arevei.com", "role": "owner", "status": "active", "public_keys": owner_pk, "cert": boot["cert"]})];
@@ -1424,9 +1900,8 @@ mod tests {
     fn opaque_through_engine() {
         use opaque_ke::{RegistrationRequest, RegistrationUpload, ServerRegistration, ServerSetup};
         let mut e = Engine::new();
-        let sk = SecretKey::generate().format();
         let params = e.call("new_account_params", json!({})).unwrap();
-        e.call("derive", json!({"password": "pw-Long-Enough-1", "secret_key": sk, "salt": params["salt"], "kdf": params["kdf"]})).unwrap();
+        e.call("derive", json!({"password": "pw-Long-Enough-1", "salt": params["salt"], "kdf": params["kdf"]})).unwrap();
         let start = e.call("opaque_register_start", json!({})).unwrap();
         let setup = ServerSetup::<opaque::Suite>::new(&mut rand::rngs::OsRng);
         let req = RegistrationRequest::deserialize(&unb64(start["message"].as_str().unwrap()).unwrap()).unwrap();

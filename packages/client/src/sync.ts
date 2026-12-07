@@ -17,10 +17,13 @@ export interface SyncResult {
   me: { user_id: string; role: string; status: string } | null;
   members: any[];
   org: { id: string; org_sign_pk: string } | null;
+  /** Who the items I can see are shared with (see `Api.ItemShare`). */
+  itemShares: any[];
 }
 
 export class SyncManager {
   private revision = 0;
+  private orgId: string | null = null;
   private knownVaults = new Set<string>();
   private running: Promise<SyncResult> | null = null;
   private listeners = new Set<(r: SyncResult) => void>();
@@ -39,6 +42,7 @@ export class SyncManager {
 
   reset(): void {
     this.revision = 0;
+    this.orgId = null;
     this.knownVaults.clear();
     this.stopEvents();
   }
@@ -60,7 +64,11 @@ export class SyncManager {
     const vaultIds: string[] = (data.vaults ?? []).map((v: { id: string }) => v.id);
     const gainedVault = since > 0 && vaultIds.some((id) => !this.knownVaults.has(id));
     this.knownVaults = new Set(vaultIds);
-    if (gainedVault) return this.doSync(true);
+    // The account joined another organization (accepted an invitation): its revisions are a
+    // different sequence, so the cursor means nothing there.
+    const movedOrg = since > 0 && !!data.org && this.orgId !== null && data.org.id !== this.orgId;
+    if (data.org) this.orgId = data.org.id;
+    if (gainedVault || movedOrg) return this.doSync(true);
     let pinned: string | null = null;
     if (data.org) {
       pinned = await this.pins.get(data.org.id);
@@ -77,6 +85,7 @@ export class SyncManager {
       me: data.me ?? null,
       members: data.members ?? [],
       org: data.org ?? null,
+      itemShares: data.item_shares ?? [],
     };
     this.listeners.forEach((l) => l(result));
     return result;

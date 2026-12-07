@@ -1,18 +1,12 @@
 /**
  * Printable account sheets, generated entirely client-side (no network).
  *
- * The Emergency Kit holds the email, sign-in URL, Secret Key, a blank line for the master
- * password, a QR setup code for adding devices (architecture §6.1) and, at sign-up, the
- * two-step backup codes. The recovery code gets a sheet of its own, because it must be stored
- * apart from the kit (architecture §9).
+ * The Emergency Kit holds the email, sign-in URL, a blank line for the master password and
+ * the two-step backup codes. It holds no key: an account is opened by the master password and
+ * a two-step code. The recovery code gets a sheet of its own, because it must be stored apart
+ * from the kit (architecture §9).
  */
 import { PDFDocument, StandardFonts, rgb, type PDFFont } from "pdf-lib";
-import { qrMatrix } from "./qr";
-
-export function setupCode(email: string, secretKey: string, url: string): string {
-  const p = new URLSearchParams({ email, secret_key: secretKey, url });
-  return `arevei-vault://setup?${p.toString()}`;
-}
 
 const black = rgb(0.04, 0.04, 0.04);
 const muted = rgb(0.42, 0.42, 0.42);
@@ -74,7 +68,6 @@ async function newSheet(title: string, subtitle: string) {
 
 export async function buildEmergencyKit(opts: {
   email: string;
-  secretKey: string;
   signInUrl: string;
   createdAt: Date;
   /** Two-step backup codes, when they are known (at sign-up, or right after new ones are made). */
@@ -83,51 +76,26 @@ export async function buildEmergencyKit(opts: {
   const s = await newSheet("Arevei Vault Emergency Kit", "EMERGENCY KIT");
   const { page, font, bold, mono } = s;
 
-  s.para("Print this page or store it somewhere safe and offline. You need it to sign in on a new device or to recover your account.", 10.5, font, black);
+  s.para("Print this page or store it somewhere safe and offline. It has what you need to sign in on a new device when your authenticator app is not at hand.", 10.5, font, black);
   s.y -= 14;
 
   s.box("Sign-in address", opts.signInUrl);
   s.box("Email", opts.email);
-  s.box("Secret Key", opts.secretKey, { mono: true });
   s.box("Master password (write it by hand, or leave blank and memorize it)", "", { height: 52 });
 
-  // QR setup code
-  const m = qrMatrix(setupCode(opts.email, opts.secretKey, opts.signInUrl));
-  const cell = 3.2;
-  const qrSize = m.size * cell;
-  const qx = M;
-  const top = s.y;
-  const qy = top - qrSize;
-  page.drawRectangle({ x: qx - 6, y: qy - 6, width: qrSize + 12, height: qrSize + 12, color: rgb(1, 1, 1), borderColor: line, borderWidth: 1 });
-  for (let r = 0; r < m.size; r++) {
-    for (let c = 0; c < m.size; c++) {
-      if (m.isDark(r, c)) page.drawRectangle({ x: qx + c * cell, y: qy + (m.size - 1 - r) * cell, width: cell, height: cell, color: black });
-    }
-  }
-  const tx = qx + qrSize + 24;
-  page.drawText("Setup code", { x: tx, y: top - 14, size: 11, font: bold, color: black });
-  const note = [
-    "Scan to add a new device. It contains your email,",
-    "sign-in address and Secret Key — but never your",
-    "master password. Anyone with this page AND your",
-    "master password can open your vault.",
-  ];
-  note.forEach((l, i) => page.drawText(l, { x: tx, y: top - 32 - i * 14, size: 9.5, font, color: muted }));
-
-  // Backup codes sit beside the QR code, under its note.
-  let bottom = qy;
   const codes = opts.backupCodes ?? [];
   if (codes.length) {
-    let cy = top - 104;
-    page.drawText("Two-step backup codes", { x: tx, y: cy, size: 11, font: bold, color: black });
-    cy -= 14;
-    page.drawText("Each works once in place of the 6-digit code.", { x: tx, y: cy, size: 9.5, font, color: muted });
-    cy -= 16;
+    page.drawText("Two-step backup codes", { x: M, y: s.y, size: 11, font: bold, color: black });
+    s.y -= 15;
+    page.drawText("Each works once in place of the 6-digit code from your authenticator app.", { x: M, y: s.y, size: 9.5, font, color: muted });
+    s.y -= 20;
     const rows = Math.ceil(codes.length / 2);
-    codes.forEach((c, i) => page.drawText(c, { x: tx + (i < rows ? 0 : 110), y: cy - (i % rows) * 13, size: 10.5, font: mono, color: black }));
-    bottom = Math.min(bottom, cy - (rows - 1) * 13 - 4);
+    codes.forEach((c, i) => page.drawText(c, { x: M + (i < rows ? 0 : 150), y: s.y - (i % rows) * 16, size: 12, font: mono, color: black }));
+    s.y -= (rows - 1) * 16 + 30;
   }
-  s.y = bottom - 32;
+
+  s.para("Signing in takes your email, your master password and a 6-digit code from your authenticator app. Anyone with this page AND your master password can open your vault.", 9.5);
+  s.y -= 6;
 
   s.para("Forgot your master password? Arevei cannot reset it. If you created a recovery code, use it with the “Forgot master password?” link on the sign-in page. Without one, your organization's administrators can restore your access to shared client projects, but items in your Personal Vault cannot be recovered.", 9.5);
   s.y -= 6;
@@ -159,7 +127,7 @@ export async function buildRecoverySheet(opts: { email: string; recoveryCode: st
     "1. On the sign-in page, choose “Forgot master password?” and enter your email.",
     "2. Open the link we email you. It works for one hour.",
     "3. Enter this recovery code, a code from your authenticator app (or a backup code), and a new master password.",
-    "4. Save the new Emergency Kit you are given. Your Secret Key changes, and every other device is signed out.",
+    "4. Your vault opens with the new master password, and every other device is signed out.",
   ].forEach((t) => s.para(t));
   s.y -= 10;
 

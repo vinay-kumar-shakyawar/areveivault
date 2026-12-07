@@ -147,7 +147,7 @@ mod tests {
     #[test]
     fn wrapped_ask_opens_the_keyset() {
         let ks = UnlockedKeyset::generate("u");
-        let enc = ks.encrypt(&SymKey::generate(), KdfParams::DEFAULT, &[1; 16]);
+        let enc = ks.encrypt(&SymKey::generate(), crate::kdf::KEYSET_PASSWORD_ONLY, KdfParams::DEFAULT, &[1; 16]);
         let k = RecoveryKey::generate();
         let wrapped = ks.wrap_ask(&k.wrap_key(), WRAP_CONTEXT);
         let back = enc.decrypt_with_wrapped_ask(&k.wrap_key(), &wrapped, WRAP_CONTEXT).unwrap();

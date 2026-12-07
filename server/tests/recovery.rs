@@ -21,7 +21,7 @@ async fn verify(app: &TestApp, mfa_token: &Value, code: &str) -> Resp {
 
 /// Password step, then the given second factor.
 async fn sign_in(app: &TestApp, u: &User, code: &str) -> Resp {
-    let (_, step) = password_step(app, &u.email, PASSWORD, &u.secret_key).await.expect("password step");
+    let (_, step) = password_step(app, &u.email, PASSWORD).await.expect("password step");
     verify(app, &step["mfa_token"], code).await
 }
 
@@ -110,7 +110,7 @@ async fn new_codes_and_new_authenticator_need_the_master_password() {
 
 /// Request + confirm a reset of two-step verification. Returns the cancel token from the email.
 async fn schedule_reset(app: &TestApp, u: &User) -> String {
-    let (_, step) = password_step(app, &u.email, PASSWORD, &u.secret_key).await.expect("password step");
+    let (_, step) = password_step(app, &u.email, PASSWORD).await.expect("password step");
     let r = app.call("POST", "/auth/mfa/reset/request", None, Some(json!({"mfa_token": step["mfa_token"]}))).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     assert_eq!(r.body["status"], "email_sent");
@@ -131,7 +131,7 @@ async fn lost_authenticator_is_reset_after_the_waiting_period() {
 
     // The request needs the password step; an invented token gets nowhere.
     assert_eq!(app.call("POST", "/auth/mfa/reset/request", None, Some(json!({"mfa_token": "nope"}))).await.status, StatusCode::UNAUTHORIZED);
-    let (_, step) = password_step(&app, &owner.email, PASSWORD, &owner.secret_key).await.unwrap();
+    let (_, step) = password_step(&app, &owner.email, PASSWORD).await.unwrap();
     assert!(step.get("mfa_reset").is_none());
     let r = app.call("POST", "/auth/mfa/reset/request", None, Some(json!({"mfa_token": step["mfa_token"]}))).await;
     assert_eq!(r.body["status"], "email_sent", "{}", r.body);
@@ -154,7 +154,7 @@ async fn lost_authenticator_is_reset_after_the_waiting_period() {
 
     // Signed-in devices and the next password step both see it waiting; it is still not usable.
     assert_eq!(security(&app, &owner.token).await["mfa_reset"]["status"], "pending");
-    let (_, step) = password_step(&app, &owner.email, PASSWORD, &owner.secret_key).await.unwrap();
+    let (_, step) = password_step(&app, &owner.email, PASSWORD).await.unwrap();
     assert_eq!(step["mfa_reset"]["status"], "pending");
     assert_eq!(step["mfa_reset"]["effective_at"], effective);
     assert_eq!(app.call("POST", "/auth/mfa/reset/start", None, Some(json!({"mfa_token": step["mfa_token"]}))).await.status, StatusCode::FORBIDDEN);
@@ -168,7 +168,7 @@ async fn lost_authenticator_is_reset_after_the_waiting_period() {
 
     // After the wait: password step → new authenticator → signed in, with new backup codes.
     app.state.advance_clock(3601);
-    let (_, step) = password_step(&app, &owner.email, PASSWORD, &owner.secret_key).await.unwrap();
+    let (_, step) = password_step(&app, &owner.email, PASSWORD).await.unwrap();
     assert_eq!(step["mfa_reset"]["status"], "ready");
     let s = app.call("POST", "/auth/mfa/reset/start", None, Some(json!({"mfa_token": step["mfa_token"]}))).await;
     assert_eq!(s.status, StatusCode::OK, "{}", s.body);
@@ -185,7 +185,7 @@ async fn lost_authenticator_is_reset_after_the_waiting_period() {
     // The enrolment cannot be replayed, and the reset is spent.
     let replay = app.call("POST", "/auth/mfa/reset/finish", None, Some(json!({"enroll_token": s.body["enroll_token"], "code": next_totp(&app, &new_secret), "device_name": "x"}))).await;
     assert_eq!(replay.status, StatusCode::BAD_REQUEST);
-    let (_, step) = password_step(&app, &owner.email, PASSWORD, &owner.secret_key).await.unwrap();
+    let (_, step) = password_step(&app, &owner.email, PASSWORD).await.unwrap();
     assert!(step.get("mfa_reset").is_none());
     assert_eq!(app.call("POST", "/auth/mfa/reset/start", None, Some(json!({"mfa_token": step["mfa_token"]}))).await.status, StatusCode::FORBIDDEN);
 
@@ -234,7 +234,7 @@ async fn a_waiting_reset_can_be_cancelled() {
     // 4. Never finished: a ready reset lapses, and an unconfirmed request expires.
     schedule_reset(&app, &owner).await;
     app.state.advance_clock(2 * MFA_RESET_WAIT + 1);
-    let (_, step) = password_step(&app, &owner.email, PASSWORD, &owner.secret_key).await.unwrap();
+    let (_, step) = password_step(&app, &owner.email, PASSWORD).await.unwrap();
     assert!(step.get("mfa_reset").is_none());
     assert_eq!(app.call("POST", "/auth/mfa/reset/start", None, Some(json!({"mfa_token": step["mfa_token"]}))).await.status, StatusCode::FORBIDDEN);
     arevei_server::tasks::run_once(&app.state).await.unwrap();
@@ -275,7 +275,7 @@ async fn recovery_code_replaces_a_forgotten_master_password() {
     let code = rc["recovery_code"].as_str().unwrap().to_string();
     app.state.take_mail();
 
-    // The user forgets the password and loses the Secret Key. A new browser asks for the link.
+    // The user forgets the password. A new browser asks for the link.
     // (One email per account per five-minute window: move to the start of the next window.)
     app.state.advance_clock(300 - app.state.now() % 300 + 1);
     assert_eq!(app.call("POST", "/auth/recovery/request", None, Some(json!({"email": "Owner@Arevei.com "}))).await.status, StatusCode::NO_CONTENT);
@@ -287,9 +287,8 @@ async fn recovery_code_replaces_a_forgotten_master_password() {
     assert!(app.state.take_mail().is_empty());
 
     let mut eng = Engine::new();
-    let sk2 = e(&mut eng, "generate_secret_key", json!({}))["secret_key"].as_str().unwrap().to_string();
     let params = e(&mut eng, "new_account_params", json!({}));
-    e(&mut eng, "derive", json!({"password": NEW_PASSWORD, "secret_key": sk2, "salt": params["salt"], "kdf": params["kdf"]}));
+    e(&mut eng, "derive", json!({"password": NEW_PASSWORD, "salt": params["salt"], "kdf": params["kdf"]}));
     let reg = e(&mut eng, "opaque_register_start", json!({}));
     let auth = e(&mut eng, "recovery_auth", json!({"recovery_code": code}))["auth"].clone();
     let start = |auth: Value, code: String| json!({"token": link, "auth": auth, "code": code, "registration_request": reg["message"]});
@@ -319,7 +318,7 @@ async fn recovery_code_replaces_a_forgotten_master_password() {
     let mut forged = out["keyset"].clone();
     let mut stranger = Engine::new();
     let sp = e(&mut stranger, "new_account_params", json!({}));
-    e(&mut stranger, "derive", json!({"password": NEW_PASSWORD, "secret_key": sk2, "salt": sp["salt"], "kdf": sp["kdf"]}));
+    e(&mut stranger, "derive", json!({"password": NEW_PASSWORD, "salt": sp["salt"], "kdf": sp["kdf"]}));
     let other_ks = e(&mut stranger, "create_account", json!({"user_id": uid, "email": owner.email, "salt": sp["salt"], "kdf": sp["kdf"], "create_org_id": null, "now": 0}));
     forged["public_keys"] = other_ks["keyset"]["public_keys"].clone();
     let finish = |ks: &Value| json!({"recovery_token": s.body["recovery_token"], "registration_upload": fin["upload"], "keyset": ks, "device_name": "new laptop"});
@@ -339,8 +338,8 @@ async fn recovery_code_replaces_a_forgotten_master_password() {
     assert!(app.state.take_mail().iter().any(|m| m.subject.contains("master password was replaced")));
 
     // The old secrets no longer sign in; the new ones do, and the vault still decrypts.
-    assert!(password_step(&app, &owner.email, PASSWORD, &owner.secret_key).await.is_err());
-    let (mut fresh, step) = password_step(&app, &owner.email, NEW_PASSWORD, &sk2).await.expect("new password signs in");
+    assert!(password_step(&app, &owner.email, PASSWORD).await.is_err());
+    let (mut fresh, step) = password_step(&app, &owner.email, NEW_PASSWORD).await.expect("new password signs in");
     let v = verify(&app, &step["mfa_token"], &next_totp(&app, &owner.totp_secret)).await;
     assert_eq!(v.status, StatusCode::OK, "{}", v.body);
     let ks = app.call("GET", "/keyset", v.body["session_token"].as_str(), None).await;
@@ -349,7 +348,7 @@ async fn recovery_code_replaces_a_forgotten_master_password() {
         engine: fresh,
         token: v.body["session_token"].as_str().unwrap().to_string(),
         email: owner.email.clone(),
-        secret_key: sk2,
+        password: NEW_PASSWORD.into(),
         user_id: uid,
         totp_secret: owner.totp_secret.clone(),
         backup_codes: Vec::new(),
@@ -370,7 +369,7 @@ async fn recovery_code_can_be_removed_and_recovery_is_refused_without_email() {
     let mut owner = signup(&app, "owner@arevei.com", None, true).await;
     // No SMTP and no capture: the status says so, and a reset by email is refused up front.
     assert_eq!(security(&app, &owner.token).await["email_enabled"], false);
-    let (_, step) = password_step(&app, &owner.email, PASSWORD, &owner.secret_key).await.unwrap();
+    let (_, step) = password_step(&app, &owner.email, PASSWORD).await.unwrap();
     let r = app.call("POST", "/auth/mfa/reset/request", None, Some(json!({"mfa_token": step["mfa_token"]}))).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
 
@@ -411,5 +410,5 @@ async fn signup_sends_a_welcome_email_and_tells_staff() {
     assert_eq!(staff.cc, ["varun@arevei.com", "rishabh@arevei.com"]);
     assert!(staff.subject.contains("owner@example.com"));
     // Nothing secret goes to staff.
-    assert!(!staff.body.contains(&owner.secret_key) && !staff.body.contains(&owner.totp_secret));
+    assert!(!staff.body.contains(&owner.totp_secret));
 }

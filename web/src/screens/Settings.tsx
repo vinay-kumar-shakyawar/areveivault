@@ -1,9 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { Download, KeyRound, LogOut, MonitorSmartphone, ShieldCheck } from "lucide-react";
-import { Button, Field, Input, Modal, Select, Status, Toggle } from "@arevei/ui";
-import { api, engine, errorMessage, logout, reauth, useApp } from "../lib/app";
-import { buildEmergencyKit, downloadBytes } from "../lib/emergencyKit";
-import { secretKeyStore } from "../lib/secretKeyStore";
+import { LogOut, MonitorSmartphone, ShieldCheck } from "lucide-react";
+import { Button, Select, Status } from "@arevei/ui";
+import { api, engine, errorMessage, logout, useApp } from "../lib/app";
 import { settings } from "../lib/settings";
 import { toast } from "../lib/toast";
 import { AccountRecoverySection } from "./AccountRecovery";
@@ -14,7 +12,6 @@ export function SettingsScreen() {
   const [myFp, setMyFp] = useState("");
   const [orgFp, setOrgFp] = useState("");
   const [devices, setDevices] = useState<any[] | null>(null);
-  const [skOpen, setSkOpen] = useState(false);
 
   useEffect(() => {
     void engine.call<{ fingerprint: string }>("my_fingerprint").then((r) => setMyFp(r.fingerprint));
@@ -68,22 +65,6 @@ export function SettingsScreen() {
               </option>
             ))}
           </Select>
-        </Row>
-        <Row label="Remember Secret Key on this device" hint="Stored encrypted with a non-extractable browser key. Useless without your master password.">
-          <Toggle
-            checked={s.rememberSecretKey}
-            onChange={(v) => {
-              settings.update({ rememberSecretKey: v });
-              if (!v) void secretKeyStore.clear();
-              toast.info(v ? "Secret Key will be remembered after your next unlock." : "Secret Key removed from this device.");
-            }}
-            label="Remember Secret Key on this device"
-          />
-        </Row>
-        <Row label="Secret Key and Emergency Kit" hint="Requires your master password.">
-          <Button onClick={() => setSkOpen(true)}>
-            <KeyRound aria-hidden /> Show Secret Key
-          </Button>
         </Row>
         <Row label="Change master password" hint="Requires the server endpoint PUT /account/password (not yet in the API).">
           <Button disabled title="Not available yet">
@@ -144,71 +125,6 @@ export function SettingsScreen() {
         <LogOut aria-hidden /> Sign out of {session?.email}
       </Button>
 
-      <SecretKeyModal open={skOpen} onClose={() => setSkOpen(false)} email={session?.email ?? ""} />
     </div>
-  );
-}
-
-function SecretKeyModal({ open, onClose, email }: { open: boolean; onClose: () => void; email: string }) {
-  const [pw, setPw] = useState("");
-  const [sk, setSk] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    if (!open) {
-      setPw("");
-      setSk(null);
-      setError(null);
-    }
-  }, [open]);
-
-  const reveal = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      setSk(await reauth(pw));
-      setPw("");
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Modal open={open} onClose={onClose} title="Your Secret Key">
-      {sk ? (
-        <div className="space-y-4">
-          <div className="rounded border border-line bg-bg px-4 py-4 text-center font-mono text-[15px]">{sk}</div>
-          <Button
-            variant="primary"
-            block
-            onClick={() =>
-              void buildEmergencyKit({ email, secretKey: sk, signInUrl: location.origin, createdAt: new Date() }).then((b) =>
-                downloadBytes(b, "Arevei-Vault-Emergency-Kit.pdf", "application/pdf"),
-              )
-            }
-          >
-            <Download aria-hidden /> Download Emergency Kit
-          </Button>
-        </div>
-      ) : (
-        <form
-          className="space-y-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void reveal();
-          }}
-        >
-          <Field label="Master password" htmlFor="sk-pw">
-            <Input id="sk-pw" type="password" autoFocus value={pw} onChange={(e) => setPw(e.target.value)} />
-          </Field>
-          {error ? <Status tone="danger">{error}</Status> : null}
-          <Button type="submit" variant="primary" block loading={busy}>
-            Show Secret Key
-          </Button>
-        </form>
-      )}
-    </Modal>
   );
 }

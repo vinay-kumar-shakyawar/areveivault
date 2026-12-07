@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Search, Star, Trash2 } from "lucide-react";
+import { Search, Star, Trash2, Users } from "lucide-react";
 import type { ItemSummary, VaultSummary } from "@arevei/client";
 import { Avatar, Input, Status } from "@arevei/ui";
 import { useApp } from "../lib/app";
@@ -19,6 +19,10 @@ export function listArgs(view: View, favorites: string[]): Record<string, unknow
       return { tag: view.tag };
     case "trash":
       return { trash: true };
+    case "shared-in":
+      return { shared: "in" };
+    case "shared-out":
+      return { shared: "out" };
     default:
       return {};
   }
@@ -36,6 +40,10 @@ export function viewTitle(view: View, vaults: VaultSummary[] | undefined, client
       return clients?.find((c) => c.id === view.id)?.name ?? "Client";
     case "favorites":
       return "Favorites";
+    case "shared-in":
+      return "Shared with me";
+    case "shared-out":
+      return "Shared by me";
     case "authenticators":
       return "Authenticators";
     case "tag":
@@ -83,7 +91,15 @@ export function ItemList({
       ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto" role="listbox" aria-label="Items" data-testid="item-list">
         {!loading && items.length === 0 ? (
-          <div className="px-6 py-16 text-center text-[13px] text-muted">{query ? "No matches." : view.k === "trash" ? "Trash is empty." : "No items yet."}</div>
+          <div className="px-6 py-16 text-center text-[13px] text-muted">{query
+              ? "No matches."
+              : view.k === "trash"
+                ? "Trash is empty."
+                : view.k === "shared-in"
+                  ? "Nothing has been shared with you yet."
+                  : view.k === "shared-out"
+                    ? "You have not shared anything yet. Open an item and choose Share."
+                    : "No items yet."}</div>
         ) : null}
         {items.map((it) => {
           const T = TYPES[it.type] ?? TYPES.secure_note;
@@ -102,8 +118,16 @@ export function ItemList({
                 <span className="flex items-center gap-1.5">
                   <span className="truncate text-[13px] font-medium text-fg">{it.title}</span>
                   {fav.has(it.id) ? <Star className="h-3 w-3 flex-none text-silver-strong" strokeWidth={1.5} aria-label="Favorite" /> : null}
+                  {it.shared_in || it.share_count > 0 ? (
+                    <span className="inline-flex flex-none items-center gap-0.5 text-[11px] tabular-nums text-muted" data-testid="item-shared-badge">
+                      <Users className="h-3 w-3" strokeWidth={1.5} aria-label={it.shared_in ? "Shared with me" : `Shared with ${it.share_count}`} />
+                      {it.shared_in ? null : it.share_count}
+                    </span>
+                  ) : null}
                 </span>
-                <span className="block truncate text-[12px] text-muted">{it.subtitle || it.host || T.label}</span>
+                <span className="block truncate text-[12px] text-muted">
+                  {it.shared_in && it.shared_by ? `Shared by ${it.shared_by}` : it.subtitle || it.host || T.label}
+                </span>
               </span>
               {it.deleted_at ? <Trash2 className="h-4 w-4 text-muted" strokeWidth={1.5} aria-hidden /> : <T.icon className="h-4 w-4 flex-none text-muted" strokeWidth={1.5} aria-hidden />}
             </button>

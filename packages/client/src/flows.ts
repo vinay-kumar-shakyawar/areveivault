@@ -16,7 +16,6 @@ export interface SignupInput {
 }
 
 export interface SignupPending {
-  secretKey: string;
   userId: string;
   pendingToken: string;
   totpSecret: string;
@@ -29,9 +28,8 @@ const uuid = () => crypto.randomUUID();
 
 export async function signup(engine: Engine, api: Api, input: SignupInput): Promise<SignupPending> {
   const email = input.email.trim().toLowerCase();
-  const { secret_key: secretKey } = await engine.call<{ secret_key: string }>("generate_secret_key");
   const params = await engine.call<{ salt: string; kdf: any }>("new_account_params");
-  await engine.call("derive", { password: input.password, secret_key: secretKey, salt: params.salt, kdf: params.kdf });
+  await engine.call("derive", { password: input.password, salt: params.salt, kdf: params.kdf });
 
   const reg = await engine.call<{ message: string }>("opaque_register_start");
   const start = await api.registerStart({ email, invite_token: input.inviteToken ?? null, registration_request: reg.message });
@@ -54,7 +52,6 @@ export async function signup(engine: Engine, api: Api, input: SignupInput): Prom
     org_bootstrap: account.org_bootstrap ?? undefined,
   });
   return {
-    secretKey,
     userId,
     pendingToken: done.pending_token,
     totpSecret: done.totp_secret,
@@ -68,24 +65,46 @@ export interface LoginStep1 {
   methods: string[];
   /** Present while a reset of two-step verification is waiting or ready. */
   mfaReset?: MfaResetState;
+  /** The account still has a keyset from before the Secret Key was retired (see `retireSecretKey`). */
+  legacy: boolean;
 }
 
-/** OPAQUE login. Throws ApiError(401) or EngineError on wrong password / Secret Key. */
+/** A keyset from before the Secret Key was retired: opening it still takes the key, once. */
+export const KEYSET_TWO_SECRET = 1;
+
+/**
+ * The account was created while a Secret Key was part of signing in and has not been moved
+ * off it yet, and no key was given. The UI asks for it this one time.
+ */
+export class SecretKeyNeededError extends Error {
+  constructor() {
+    super("This account was created with a Secret Key. Enter it one last time: after this sign-in it is no longer needed.");
+    this.name = "SecretKeyNeededError";
+  }
+}
+
+/**
+ * OPAQUE login. Throws ApiError(401) or EngineError on a wrong password. `secretKey` only
+ * matters for an account that still has a version 1 keyset; without it such an account
+ * throws `SecretKeyNeededError`.
+ */
 export async function loginPassword(
   engine: Engine,
   api: Api,
   email: string,
   password: string,
-  secretKey: string,
+  secretKey?: string | null,
 ): Promise<LoginStep1> {
   email = email.trim().toLowerCase();
   const pre = await api.prelogin(email);
-  await engine.call("derive", { password, secret_key: secretKey, salt: pre.salt, kdf: pre.kdf });
+  const legacy = pre.version === KEYSET_TWO_SECRET;
+  if (legacy && !secretKey?.trim()) throw new SecretKeyNeededError();
+  await engine.call("derive", { password, secret_key: legacy ? secretKey : null, salt: pre.salt, kdf: pre.kdf });
   const start = await engine.call<{ message: string }>("opaque_login_start");
   const s = await api.loginStart({ email, credential_request: start.message });
   const fin = await engine.call<{ finalization: string }>("opaque_login_finish", { response: s.credential_response });
   const f = await api.loginFinish({ login_token: s.login_token, credential_finalization: fin.finalization });
-  return { mfaToken: f.mfa_token, methods: f.methods, mfaReset: f.mfa_reset };
+  return { mfaToken: f.mfa_token, methods: f.methods, mfaReset: f.mfa_reset, legacy };
 }
 
 /** After MFA: fetch the keyset and unlock with the AUK derived during login. */
@@ -95,15 +114,34 @@ export async function completeLogin(engine: Engine, api: Api): Promise<void> {
 }
 
 /** Local unlock (session still valid): re-derive from cached keyset, no server round trip needed. */
-export async function unlockLocal(engine: Engine, keyset: any, password: string, secretKey: string): Promise<void> {
-  await engine.call("derive", { password, secret_key: secretKey, salt: keyset.salt, kdf: keyset.kdf });
+export async function unlockLocal(engine: Engine, keyset: any, password: string, secretKey?: string | null): Promise<void> {
+  const legacy = keyset.version === KEYSET_TWO_SECRET;
+  if (legacy && !secretKey?.trim()) throw new SecretKeyNeededError();
+  await engine.call("derive", { password, secret_key: legacy ? secretKey : null, salt: keyset.salt, kdf: keyset.kdf });
   await engine.call("unlock", { keyset });
 }
 
-/** A recovery that has passed the server's checks and is waiting for the user to save the new Secret Key. */
+/**
+ * Moves an unlocked account off its Secret Key: the same keys, wrapped again under the master
+ * password alone, with a matching OPAQUE registration. Runs right after a sign-in or unlock that
+ * used the key, while the password is still at hand. Returns the new keyset. Other devices keep
+ * their sessions and simply stop needing the key.
+ */
+export async function retireSecretKey(engine: Engine, api: Api, email: string, password: string, secretKey: string): Promise<unknown> {
+  // The server wants fresh proof of the current secrets before it replaces them.
+  const proof = (await loginPassword(engine, api, email, password, secretKey)).mfaToken;
+  const params = await engine.call<{ salt: string; kdf: any }>("new_account_params");
+  await engine.call("derive", { password, salt: params.salt, kdf: params.kdf });
+  const reg = await engine.call<{ message: string }>("opaque_register_start");
+  const start = await api.rekeyStart({ proof, registration_request: reg.message });
+  const fin = await engine.call<{ upload: string }>("opaque_register_finish", { response: start.registration_response });
+  const { keyset } = await engine.call<{ keyset: unknown }>("rekey", { salt: params.salt, kdf: params.kdf });
+  await api.rekeyFinish({ rekey_token: start.rekey_token, registration_upload: fin.upload, keyset });
+  return keyset;
+}
+
+/** A recovery that has passed the server's checks and is waiting for the user's final confirmation. */
 export interface RecoveryPending {
-  /** Generated for this recovery: the old Secret Key stops working. */
-  secretKey: string;
   email: string;
   recoveryToken: string;
   keyset: unknown;
@@ -122,9 +160,8 @@ export async function recoverStart(
   input: { token: string; recoveryCode: string; code: string; password: string },
 ): Promise<RecoveryPending> {
   const { auth } = await engine.call<{ auth: string }>("recovery_auth", { recovery_code: input.recoveryCode });
-  const { secret_key: secretKey } = await engine.call<{ secret_key: string }>("generate_secret_key");
   const params = await engine.call<{ salt: string; kdf: any }>("new_account_params");
-  await engine.call("derive", { password: input.password, secret_key: secretKey, salt: params.salt, kdf: params.kdf });
+  await engine.call("derive", { password: input.password, salt: params.salt, kdf: params.kdf });
   const reg = await engine.call<{ message: string }>("opaque_register_start");
   const start = await api.recoveryStart({ token: input.token, auth, code: input.code.trim(), registration_request: reg.message });
   const out = await engine.call<{ keyset: unknown }>("recover", {
@@ -135,10 +172,10 @@ export async function recoverStart(
     kdf: params.kdf,
   });
   const fin = await engine.call<{ upload: string }>("opaque_register_finish", { response: start.registration_response });
-  return { secretKey, email: start.email, recoveryToken: start.recovery_token, keyset: out.keyset, upload: fin.upload };
+  return { email: start.email, recoveryToken: start.recovery_token, keyset: out.keyset, upload: fin.upload };
 }
 
-/** Step 2, once the new Secret Key is saved: replace the server's copy and sign in. */
+/** Step 2, once the user confirms: replace the server's copy and sign in. */
 export function recoverFinish(api: Api, pending: RecoveryPending, deviceName: string) {
   return api.recoveryFinish({
     recovery_token: pending.recoveryToken,

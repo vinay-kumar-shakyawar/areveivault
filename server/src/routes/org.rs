@@ -11,7 +11,9 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::{bump_revision, normalize_email, org_keyring_ok, store_grant, Body, P};
+use crate::attachments_fs;
 use crate::audit::{self, Actor, Event};
+use crate::mail;
 use crate::auth::{hash_token, new_token, AuthUser, ReqMeta};
 use crate::error::{ApiResult, AppError};
 use crate::notify::Notice;
@@ -34,9 +36,11 @@ pub async fn create_invite(State(st): State<AppState>, user: AuthUser, meta: Req
         "admin" => return Err(AppError::forbidden("only owners can invite administrators")),
         _ => return Err(AppError::bad_request("role must be member or admin")),
     }
-    let exists: Option<(Uuid,)> = sqlx::query_as("SELECT id FROM users WHERE email = $1").bind(&email).fetch_optional(&st.db).await?;
-    if exists.is_some() {
-        return Err(AppError::conflict("a user with this email already exists"));
+    // Someone who already has an account can join too, as long as they are not here already
+    // (see `accept_invite`).
+    let exists: Option<(Uuid,)> = sqlx::query_as("SELECT org_id FROM users WHERE email = $1").bind(&email).fetch_optional(&st.db).await?;
+    if exists.is_some_and(|(org,)| org == user.org_id) {
+        return Err(AppError::conflict("this person is already in your organization"));
     }
     let token = new_token();
     let id = Uuid::new_v4();
@@ -58,7 +62,26 @@ pub async fn create_invite(State(st): State<AppState>, user: AuthUser, meta: Req
     audit::record(&mut tx, &st, &Actor::from(&user, &meta), Event::new("invite_create", "invite", id)).await?;
     tx.commit().await?;
     st.notifier.notify(&email, Notice::Invited, &format!("invited to Arevei Vault by {}", user.email));
-    Ok(Json(json!({ "id": id, "invite_token": token, "expires_at": now + INVITE_TTL })))
+    let link = format!("{}/signup?invite={token}", st.cfg.public_origin);
+    let how = if exists.is_some() {
+        "You already have an Arevei Vault account with this email address: open the link, sign in, and choose to join. Your own items come with you and stay private to you."
+    } else {
+        "Open the link and create your account with this email address."
+    };
+    mail::send_to_user(
+        &st,
+        &email,
+        &format!("{} invited you to their team on Arevei Vault", user.email),
+        &[
+            &format!("{} invited you to join their team on Arevei Vault, to share passwords for the projects you work on together.", user.email),
+            "",
+            how,
+            &link,
+            "",
+            "The invitation works once, for 7 days. An administrator of the team confirms your account after you join.",
+        ],
+    );
+    Ok(Json(json!({ "id": id, "invite_token": token, "expires_at": now + INVITE_TTL, "has_account": exists.is_some() })))
 }
 
 pub async fn list_invites(State(st): State<AppState>, user: AuthUser) -> ApiResult<Json<Value>> {
@@ -84,6 +107,116 @@ pub async fn delete_invite(State(st): State<AppState>, user: AuthUser, P(id): P<
         return Err(AppError::not_found());
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+pub struct AcceptInviteReq {
+    invite_token: String,
+}
+
+/// Someone who already has an account joins the organization that invited them.
+///
+/// An account belongs to exactly one organization, so joining moves it: the account, its
+/// personal vault and everything in it change organization, and it then waits for an
+/// administrator's approval like any invited member. The personal vault stays private to
+/// its owner throughout (nobody else ever holds its key). This is only possible while the
+/// account is alone in the organization it came from: one that has other members, clients
+/// or projects is a team of its own and stays where it is.
+pub async fn accept_invite(State(st): State<AppState>, user: AuthUser, meta: ReqMeta, Body(r): Body<AcceptInviteReq>) -> ApiResult<Json<Value>> {
+    let now = st.now();
+    let me = user.user_id;
+    let old_org = user.org_id;
+    let mut tx = st.system_tx().await?;
+    let inv: Option<(Uuid, Uuid, String, String)> = sqlx::query_as(
+        "SELECT id, org_id, email, role FROM invites WHERE token_hash = $1 AND used_at IS NULL AND expires_at > $2 FOR UPDATE",
+    )
+    .bind(hash_token(&r.invite_token))
+    .bind(now)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((invite_id, new_org, _, role)) = inv.filter(|(_, _, email, _)| *email == user.email) else {
+        return Err(AppError::forbidden("This invitation is not valid for this account, has expired, or was already used."));
+    };
+    if new_org == old_org {
+        return Err(AppError::conflict("you are already in this organization"));
+    }
+    // Both organizations' revision rows are locked from here on (always in the same order).
+    let (first, second) = if old_org < new_org { (old_org, new_org) } else { (new_org, old_org) };
+    let rev_first = bump_revision(&mut tx, first).await?;
+    let rev_second = bump_revision(&mut tx, second).await?;
+    let rev = if first == new_org { rev_first } else { rev_second };
+
+    let (team,): (i64,) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM org_memberships WHERE org_id = $1 AND user_id <> $2 AND status <> 'disabled')
+              + (SELECT count(*) FROM vaults WHERE org_id = $1 AND kind = 'project')
+              + (SELECT count(*) FROM clients WHERE org_id = $1)",
+    )
+    .bind(old_org)
+    .bind(me)
+    .fetch_one(&mut *tx)
+    .await?;
+    if team > 0 {
+        return Err(AppError::conflict(
+            "This account runs a team of its own (it has members, clients or projects), so it cannot join another one. Use a different email address for the invitation, or ask them to share single items with you instead.",
+        ));
+    }
+
+    sqlx::query("UPDATE users SET org_id = $2 WHERE id = $1").bind(me).bind(new_org).execute(&mut *tx).await?;
+    sqlx::query(
+        "UPDATE org_memberships SET org_id = $2, role = $3, status = 'pending_approval', cert = NULL, created_at = $4, approved_at = NULL
+         WHERE user_id = $1",
+    )
+    .bind(me)
+    .bind(new_org)
+    .bind(&role)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+    // The personal vault (its id is the user's id) and everything that hangs off it.
+    sqlx::query("UPDATE vaults SET org_id = $2, revision = $3 WHERE id = $1 AND kind = 'personal'").bind(me).bind(new_org).bind(rev).execute(&mut *tx).await?;
+    sqlx::query("UPDATE items SET org_id = $2, revision = $3 WHERE vault_id = $1").bind(me).bind(new_org).bind(rev).execute(&mut *tx).await?;
+    sqlx::query("UPDATE item_tombstones SET org_id = $2, revision = $3 WHERE vault_id = $1").bind(me).bind(new_org).bind(rev).execute(&mut *tx).await?;
+    sqlx::query("UPDATE item_shares SET org_id = $2 WHERE item_id IN (SELECT id FROM items WHERE vault_id = $1)").bind(me).bind(new_org).execute(&mut *tx).await?;
+    let files: Vec<(Uuid,)> = sqlx::query_as(
+        "UPDATE attachments SET org_id = $2 WHERE item_id IN (SELECT id FROM items WHERE vault_id = $1) RETURNING id",
+    )
+    .bind(me)
+    .bind(new_org)
+    .fetch_all(&mut *tx)
+    .await?;
+    // Keys of the organization left behind.
+    sqlx::query("DELETE FROM key_grants WHERE recipient_id = $1").bind(me).execute(&mut *tx).await?;
+    sqlx::query("UPDATE invites SET used_at = $2, used_by = $3 WHERE id = $1").bind(invite_id).bind(now).bind(me).execute(&mut *tx).await?;
+    let actor = Actor { org_id: new_org, user_id: Some(me), device_id: Some(user.device_id), ip: meta.ip.clone(), user_agent: meta.user_agent.clone() };
+    audit::record(&mut tx, &st, &actor, Event::new("member_join", "user", me)).await?;
+
+    // Attachment files live in a folder per organization. Moved before the commit, so a
+    // failure leaves the account where it was; moved back if the commit itself fails.
+    let moved = move_attachments(&st, &files, old_org, new_org).await;
+    if moved.is_err() {
+        let _ = move_attachments(&st, &files, new_org, old_org).await;
+        return Err(AppError::internal());
+    }
+    if let Err(e) = tx.commit().await {
+        let _ = move_attachments(&st, &files, new_org, old_org).await;
+        return Err(e.into());
+    }
+    st.publish(new_org, rev);
+    st.publish(old_org, if first == old_org { rev_first } else { rev_second });
+    Ok(Json(json!({ "org_id": new_org, "role": role, "status": "pending_approval" })))
+}
+
+async fn move_attachments(st: &AppState, files: &[(Uuid,)], from: Uuid, to: Uuid) -> std::io::Result<()> {
+    for (id,) in files {
+        let src = attachments_fs::path(st, from, *id);
+        let dst = attachments_fs::path(st, to, *id);
+        if !tokio::fs::try_exists(&src).await.unwrap_or(false) {
+            continue;
+        }
+        tokio::fs::create_dir_all(dst.parent().unwrap()).await?;
+        tokio::fs::rename(&src, &dst).await?;
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]

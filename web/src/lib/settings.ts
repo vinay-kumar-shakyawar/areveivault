@@ -4,7 +4,6 @@ export interface Settings {
   theme: "system" | "dark" | "light";
   autoLockMinutes: number;
   clipboardSeconds: number;
-  rememberSecretKey: boolean;
   hibpEnabled: boolean;
 }
 
@@ -12,7 +11,6 @@ const DEFAULTS: Settings = {
   theme: "system",
   autoLockMinutes: 5,
   clipboardSeconds: 30,
-  rememberSecretKey: true,
   hibpEnabled: false,
 };
 
