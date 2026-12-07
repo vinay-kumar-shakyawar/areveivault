@@ -7,6 +7,7 @@ import {
   KeySquare,
   Layers,
   Lock,
+  Plus,
   ScrollText,
   Settings,
   Share2,
@@ -23,8 +24,9 @@ import {
   Wand2,
 } from "lucide-react";
 import type { ItemSummary, VaultSummary } from "@arevei/client";
-import { Logo } from "@arevei/ui";
-import { lock, useApp } from "../lib/app";
+import { Button, Field, Input, Logo, Modal } from "@arevei/ui";
+import { createClient, createProject, errorMessage, lock, useApp } from "../lib/app";
+import { toast } from "../lib/toast";
 import { useEngine } from "../lib/hooks";
 import { sameView, type View } from "../lib/nav";
 
@@ -42,6 +44,30 @@ export function Sidebar({ view, onNavigate }: { view: View; onNavigate: (v: View
   const { data: sharedOut } = useEngine<ItemSummary[]>("list_items", { shared: "out" });
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const isAdmin = session?.role === "owner" || session?.role === "admin";
+  // Creating a client folder or a project right where it will appear.
+  const [creating, setCreating] = useState<{ kind: "client" } | { kind: "project"; clientId: string | null; clientName: string | null } | null>(null);
+  const [newName, setNewName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const startCreate = (c: NonNullable<typeof creating>) => (setNewName(""), setCreating(c));
+  const create = async () => {
+    if (!creating || !newName.trim()) return;
+    setBusy(true);
+    try {
+      if (creating.kind === "client") {
+        await createClient(newName);
+        toast.success(`Client “${newName.trim()}” created. Add a project to it with the + next to its name.`);
+      } else {
+        const id = await createProject(newName, creating.clientId);
+        toast.success(`Project “${newName.trim()}” created. Add passwords with New, and give people access with Share.`);
+        onNavigate({ k: "vault", id });
+      }
+      setCreating(null);
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const Item = ({ to, icon: Icon, children, count, testId }: { to: View; icon: typeof User; children: React.ReactNode; count?: number; testId?: string }) => (
     <button className="nav-item" aria-current={sameView(view, to) ? "page" : undefined} onClick={() => onNavigate(to)} data-testid={testId}>
@@ -90,7 +116,19 @@ export function Sidebar({ view, onNavigate }: { view: View; onNavigate: (v: View
           Shared by me
         </Item>
 
-        {clients.length || unassigned.length ? <div className="section-title">Clients</div> : null}
+        {clients.length || unassigned.length || isAdmin ? (
+          <div className="section-title flex items-center">
+            <span className="flex-1">Clients &amp; projects</span>
+            {isAdmin ? (
+              <button className="av-icon-btn h-6 w-6" aria-label="New client" title="New client" onClick={() => startCreate({ kind: "client" })} data-testid="sidebar-new-client">
+                <Plus aria-hidden />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {isAdmin && !clients.length && !unassigned.length ? (
+          <div className="px-3 pb-1 text-[12px] text-muted">A client is a folder. Projects inside it hold the passwords you share with your team. Start with +.</div>
+        ) : null}
         {clients.map((c) => {
           const open = !collapsed[c.id];
           const list = byClient.get(c.id) ?? [];
@@ -110,7 +148,19 @@ export function Sidebar({ view, onNavigate }: { view: View; onNavigate: (v: View
                     {c.name}
                   </Item>
                 </div>
+                {isAdmin ? (
+                  <button
+                    className="av-icon-btn h-7 w-7"
+                    aria-label={`New project in ${c.name}`}
+                    title={`New project in ${c.name}`}
+                    onClick={() => startCreate({ kind: "project", clientId: c.id, clientName: c.name })}
+                    data-testid={`sidebar-new-project-${c.name}`}
+                  >
+                    <Plus aria-hidden />
+                  </button>
+                ) : null}
               </div>
+              {open && isAdmin && list.length === 0 ? <div className="pb-1 pl-9 text-[12px] text-muted">No projects yet. Use + to add one.</div> : null}
               {open
                 ? list.map((p) => (
                     <div key={p.id} className="pl-7">
@@ -182,6 +232,36 @@ export function Sidebar({ view, onNavigate }: { view: View; onNavigate: (v: View
           Lock now
         </button>
       </div>
+      <Modal
+        open={!!creating}
+        onClose={() => setCreating(null)}
+        title={creating?.kind === "client" ? "New client" : `New project${creating?.kind === "project" && creating.clientName ? ` in ${creating.clientName}` : ""}`}
+        testId="sidebar-create"
+        footer={
+          <Button variant="primary" disabled={!newName.trim()} loading={busy} onClick={() => void create()} data-testid="sidebar-create-submit">
+            Create
+          </Button>
+        }
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void create();
+          }}
+        >
+          <Field
+            label={creating?.kind === "client" ? "Client name" : "Project name"}
+            htmlFor="sidebar-new-name"
+            hint={
+              creating?.kind === "client"
+                ? "A client is a folder, e.g. a company you work for. It holds projects; passwords go into the projects."
+                : "A project holds passwords. You choose who can open it with the Share button at the top of the project."
+            }
+          >
+            <Input id="sidebar-new-name" autoFocus value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={creating?.kind === "client" ? "e.g. Ayurooms" : "e.g. Support"} data-testid="sidebar-new-name" />
+          </Field>
+        </form>
+      </Modal>
     </nav>
   );
 }

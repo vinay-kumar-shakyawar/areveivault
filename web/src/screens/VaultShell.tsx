@@ -62,7 +62,7 @@ export function VaultShell() {
   const currentVault = view.k === "vault" ? vl?.vaults.find((v) => v.id === view.id) : undefined;
   const canCreate = !currentVault || currentVault.role !== "read_only";
   // A project's owner or manager can share the whole project by email.
-  const canShareProject = currentVault?.kind === "project" && currentVault.unlocked && (currentVault.role === "owner" || currentVault.role === "manager");
+  const canShareProject = currentVault?.kind === "project" && currentVault.unlocked && (currentVault.role === "owner" || currentVault.role === "manager" || session?.role === "owner" || session?.role === "admin");
   const list = isListView(view);
 
   const listHeader = (
@@ -195,7 +195,7 @@ export function VaultShell() {
 
       <CommandPalette open={palette} onClose={() => setPalette(false)} onPick={(id) => (setView({ k: "all" }), setSelected(id))} />
       {currentVault && canShareProject ? (
-        <ProjectShareDialog vaultId={currentVault.id} name={currentVault.name} open={projectShare} onClose={() => setProjectShare(false)} />
+        <ProjectShareDialog vaultId={currentVault.id} name={currentVault.client_name ? `${currentVault.client_name} / ${currentVault.name}` : currentVault.name} open={projectShare} onClose={() => setProjectShare(false)} />
       ) : null}
       {editor ? (
         <ItemEditor

@@ -34,6 +34,7 @@ import {
   saveItem,
   setShareRole,
   shareItem,
+  shareSuggestions,
   toggleFavorite,
   trashItem,
   unshareItem,
@@ -463,8 +464,15 @@ function SharePanel({ itemId, shares }: { itemId: string; shares: Share[] }) {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
           <div className="flex-1">
             <Field label="Email address" htmlFor="share-email">
-              <Input id="share-email" type="email" required autoComplete="off" placeholder="name@example.com" value={email} onChange={(e) => setEmail(e.target.value)} data-testid="share-email" />
+              <Input id="share-email" type="email" required autoComplete="off" list="share-suggest" placeholder="Start typing a name or email" value={email} onChange={(e) => setEmail(e.target.value)} data-testid="share-email" />
             </Field>
+            <datalist id="share-suggest">
+              {shareSuggestions()
+                .filter((s) => !shares.some((x) => x.recipient_email === s))
+                .map((s) => (
+                  <option key={s} value={s} />
+                ))}
+            </datalist>
           </div>
           <Field label="Access" htmlFor="share-role">
             <Select id="share-role" value={role} onChange={(e) => setRole(e.target.value as "viewer" | "editor")} data-testid="share-role">

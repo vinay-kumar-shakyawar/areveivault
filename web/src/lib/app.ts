@@ -507,6 +507,32 @@ export async function unshareItem(itemId: string, shareId: string): Promise<void
   await sync.sync();
 }
 
+/** A client is a folder for projects. Its name is encrypted before it leaves the device. */
+export async function createClient(name: string): Promise<void> {
+  const r = await engine.call<{ id: string; name_enc: string }>("create_client", { name: name.trim() });
+  await api.createClient(r);
+  await sync.sync();
+}
+
+/** A project holds passwords and is what gets shared with people. Returns its id. */
+export async function createProject(name: string, clientId: string | null): Promise<string> {
+  const req = await engine.call<{ id: string }>("create_vault", { name: name.trim(), client_id: clientId });
+  await api.createVault(req);
+  await sync.sync(true);
+  return req.id;
+}
+
+/** Addresses to offer while sharing: the team, and people I have shared with before. */
+export function shareSuggestions(): string[] {
+  const me = state.session?.email;
+  const out = new Set<string>();
+  for (const m of state.sync?.members ?? []) if (m.status !== "disabled") out.add(m.email);
+  for (const s of state.sync?.itemShares ?? []) out.add(s.recipient_email);
+  for (const s of state.sync?.vaultShares ?? []) out.add(s.recipient_email);
+  if (me) out.delete(me);
+  return [...out].sort();
+}
+
 /** Share a whole project by email: every item in it, and those added later. */
 export async function shareProject(vaultId: string, email: string, role: "viewer" | "editor"): Promise<void> {
   await api.createVaultShare(vaultId, email.trim().toLowerCase(), role);

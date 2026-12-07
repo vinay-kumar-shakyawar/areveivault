@@ -1,24 +1,51 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { X } from "lucide-react";
-import { Avatar, Badge, Button, Field, IconButton, Input, Modal, Select, Status } from "@arevei/ui";
-import { errorMessage, shareProject, unshareProject, useApp } from "../lib/app";
+import { Avatar, Badge, Button, Field, Input, IconButton, Modal, Select, Status } from "@arevei/ui";
+import { rotateVault } from "../lib/admin";
+import { api, engine, errorMessage, refresh, shareProject, unshareProject, useApp } from "../lib/app";
 import { toast } from "../lib/toast";
 
-/** Share a whole project by email: everything in it, and whatever is added to it later. */
+interface TeamMember {
+  user_id: string;
+  email: string;
+  status: string;
+  cert: unknown;
+}
+
+const ROLE_LABEL: Record<string, string> = { manager: "Manager", member: "Can edit", read_only: "Can view", editor: "Can edit", viewer: "Can view" };
+
+/**
+ * One place for "who can open this project". Type an email: a colleague from the team becomes
+ * a member of the project, anyone else gets its items shared with them. Either way the list
+ * below shows everyone who has access and lets it be taken away.
+ */
 export function ProjectShareDialog({ vaultId, name, open, onClose }: { vaultId: string; name: string; open: boolean; onClose: () => void }) {
-  const { sync } = useApp();
-  const shares = (sync?.vaultShares ?? []).filter((s) => s.vault_id === vaultId);
+  const { sync, session } = useApp();
+  const team = ((sync?.members ?? []) as TeamMember[]).filter((m) => m.status === "active" && m.cert);
+  const outside = (sync?.vaultShares ?? []).filter((s) => s.vault_id === vaultId);
+  const [inside, setInside] = useState<{ user_id: string; role: string; copy_only: boolean }[]>([]);
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<"viewer" | "editor">("viewer");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const run = async (fn: () => Promise<void>, ok: string) => {
+  const load = useCallback(() => {
+    if (open)
+      void api
+        .vaultMembers(vaultId)
+        .then(setInside)
+        .catch(() => setInside([]));
+  }, [vaultId, open]);
+  useEffect(load, [load]);
+
+  const emailOf = (id: string) => (sync?.members ?? []).find((m: TeamMember) => m.user_id === id)?.email ?? "A team member";
+  const suggestions = team.filter((m) => m.user_id !== session?.user_id && !inside.some((i) => i.user_id === m.user_id)).map((m) => m.email);
+
+  const run = async (fn: () => Promise<string>) => {
     setBusy(true);
     setError(null);
     try {
-      await fn();
-      toast.success(ok);
+      toast.success(await fn());
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -26,25 +53,55 @@ export function ProjectShareDialog({ vaultId, name, open, onClose }: { vaultId: 
     }
   };
 
+  const share = () =>
+    run(async () => {
+      const to = email.trim().toLowerCase();
+      const colleague = team.find((m) => m.email === to);
+      if (colleague) {
+        // Someone from the team: a real member of the project, who can also add items to it.
+        const has = inside.some((i) => i.user_id === colleague.user_id);
+        const grant = has ? null : await engine.call<any>("grant_vault", { vault_id: vaultId, user_id: colleague.user_id });
+        await api.putVaultMember(vaultId, colleague.user_id, { role: role === "editor" ? "member" : "read_only", copy_only: false, grant });
+        load();
+        await refresh();
+        setEmail("");
+        return `${to} can now open this project. It is in their sidebar.`;
+      }
+      await shareProject(vaultId, to, role);
+      setEmail("");
+      return `Project shared with ${to}. We sent them an email.`;
+    });
+
+  const removeMember = (userId: string) =>
+    run(async () => {
+      await api.removeVaultMember(vaultId, userId);
+      await refresh(true);
+      await rotateVault(vaultId);
+      await refresh(true);
+      load();
+      return "Access removed. Change any password they could see at its source too.";
+    });
+
   return (
-    <Modal open={open} onClose={onClose} title={`Share project “${name}”`} testId="project-share-dialog">
+    <Modal open={open} onClose={onClose} title={`Share project “${name}”`} wide testId="project-share-dialog">
       <div className="space-y-5">
         <form
           className="space-y-3"
           onSubmit={(e) => {
             e.preventDefault();
-            const to = email.trim().toLowerCase();
-            void run(async () => {
-              await shareProject(vaultId, to, role);
-              setEmail("");
-            }, `Project shared with ${to}. We sent them an email.`);
+            void share();
           }}
         >
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
             <div className="flex-1">
               <Field label="Email address" htmlFor="pshare-email">
-                <Input id="pshare-email" type="email" required autoComplete="off" placeholder="name@example.com" value={email} onChange={(e) => setEmail(e.target.value)} data-testid="project-share-email" />
+                <Input id="pshare-email" type="email" required autoComplete="off" list="pshare-suggest" placeholder="Start typing a name or email" value={email} onChange={(e) => setEmail(e.target.value)} data-testid="project-share-email" />
               </Field>
+              <datalist id="pshare-suggest">
+                {suggestions.map((s) => (
+                  <option key={s} value={s} />
+                ))}
+              </datalist>
             </div>
             <Field label="Access" htmlFor="pshare-role">
               <Select id="pshare-role" value={role} onChange={(e) => setRole(e.target.value as "viewer" | "editor")}>
@@ -57,27 +114,53 @@ export function ProjectShareDialog({ vaultId, name, open, onClose }: { vaultId: 
             </Button>
           </div>
           <p className="text-[12px] text-muted">
-            They get every item in this project, and each item added to it later, under “Shared with me”. They do not have to join your team. To let someone add items to the project too, make them a member of it under Admin.
+            Everything in this project is shared, and whatever is added to it later. A team member sees the project in their sidebar. Someone outside the team finds its items under “Shared with me”.
           </p>
           {error ? <Status tone="danger">{error}</Status> : null}
         </form>
 
         <div>
-          <div className="mb-2 text-[12px] font-semibold uppercase tracking-wider text-muted">Shared with</div>
-          {shares.length === 0 ? <div className="text-[13px] text-muted">Nobody outside the project's members yet.</div> : null}
+          <div className="mb-2 text-[12px] font-semibold uppercase tracking-wider text-muted">Who has access</div>
+          {inside.length + outside.length === 0 ? <div className="text-[13px] text-muted">Only you and the team's administrators.</div> : null}
           <div className="divide-y divide-line">
-            {shares.map((sh) => (
+            {inside.map((m) => (
+              <div key={m.user_id} className="flex items-center gap-3 py-2.5" data-testid="project-share-row">
+                <Avatar name={emailOf(m.user_id)} size={28} />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[13px]">
+                    {emailOf(m.user_id)}
+                    {m.user_id === session?.user_id ? " (you)" : ""}
+                  </div>
+                  <div className="text-[12px] text-muted">Team member</div>
+                </div>
+                <Badge>{ROLE_LABEL[m.role] ?? m.role}</Badge>
+                {m.user_id !== session?.user_id ? (
+                  <IconButton label={`Remove ${emailOf(m.user_id)}`} disabled={busy} onClick={() => void removeMember(m.user_id)}>
+                    <X aria-hidden />
+                  </IconButton>
+                ) : null}
+              </div>
+            ))}
+            {outside.map((sh) => (
               <div key={sh.id} className="flex items-center gap-3 py-2.5" data-testid="project-share-row">
                 <Avatar name={sh.recipient_email} size={28} />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[13px]">{sh.recipient_email}</div>
                   <div className="truncate text-[12px] text-muted">
-                    {sh.has_account ? "Has access" : "Email sent, waiting for them to create an account"}
-                    {sh.shared_by ? ` · shared by ${sh.shared_by}` : ""}
+                    Outside the team · {sh.has_account ? "has access" : "email sent, waiting for them to create an account"}
                   </div>
                 </div>
-                <Badge>{sh.role === "editor" ? "Can edit" : "Can view"}</Badge>
-                <IconButton label={`Stop sharing with ${sh.recipient_email}`} disabled={busy} onClick={() => void run(() => unshareProject(vaultId, sh.id), "Access removed")}>
+                <Badge>{ROLE_LABEL[sh.role]}</Badge>
+                <IconButton
+                  label={`Stop sharing with ${sh.recipient_email}`}
+                  disabled={busy}
+                  onClick={() =>
+                    void run(async () => {
+                      await unshareProject(vaultId, sh.id);
+                      return "Access removed";
+                    })
+                  }
+                >
                   <X aria-hidden />
                 </IconButton>
               </div>
