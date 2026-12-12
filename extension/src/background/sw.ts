@@ -4,7 +4,18 @@
  * user picked for their own frame (architecture §13).
  */
 
-import { Api, ApiError, completeLogin, loginPassword, nowSecs, unlockLocal, type AuditEventInput, type Engine } from "@arevei/client";
+import {
+  Api,
+  ApiError,
+  completeLogin,
+  loginPassword,
+  nowSecs,
+  retireSecretKey,
+  SecretKeyNeededError,
+  unlockLocal,
+  type AuditEventInput,
+  type Engine,
+} from "@arevei/client";
 import { BUNDLE_MANIFEST_URL, CLIPBOARD_CLEAR_MS, EXTRA_VAULT_ORIGINS, MENU_TOKEN_TTL_MS, PENDING_CAPTURE_TTL_MS, SYNC_INTERVAL_MINUTES, VAULT_ORIGIN } from "../shared/config";
 import {
   randomToken,
@@ -44,7 +55,12 @@ const menus = new Map<string, MenuCtx>();
 const externalPorts = new Set<chrome.runtime.Port>();
 let auditQueue: AuditEventInput[] = [];
 let memToken: string | null = null;
-let loginCtx: { email: string; secretKey: string; mfaToken: string } | null = null;
+/**
+ * Between the password step and the two-step code. `legacy` accounts (keyset version 1, from
+ * before the Secret Key was retired) keep the password here, memory only, so they can be moved
+ * off the key right after the code is accepted; it is dropped straight after.
+ */
+let loginCtx: { email: string; secretKey: string; mfaToken: string; legacy: boolean; password: string | null } | null = null;
 let restoring: Promise<boolean> | null = null;
 
 // MV3 may terminate the service worker at any moment. Menu contexts and pending
@@ -258,6 +274,7 @@ async function lock(): Promise<void> {
   await chrome.storage.session.remove(["menus", "pending"]);
   loginCtx = null;
   await chrome.alarms.clear("autolock");
+  await clearBadges();
   for (const p of externalPorts) {
     try {
       p.postMessage({ type: "locked" });
@@ -272,6 +289,25 @@ async function lock(): Promise<void> {
  * stays on the device (it is useless without the master password), so signing back in
  * needs only the master password and a two-factor code.
  */
+/**
+ * Moves an unlocked account off its Secret Key (same keys, wrapped under the master password
+ * alone), like the web app does. Best effort: on failure the key stays on this device so the
+ * next unlock does not ask for it, and the next sign-in tries again. Returns the new keyset.
+ */
+async function retireLegacyKey(email: string, password: string, secretKey: string): Promise<unknown | null> {
+  if (__E2E__ || !password || !secretKey) return null;
+  const e = await engine();
+  try {
+    await retireSecretKey(e, api, email, password, secretKey);
+    const keyset = await api.keyset();
+    await forgetSecretKey();
+    return keyset;
+  } catch {
+    await saveSecretKey(email, secretKey).catch(() => {});
+    return null;
+  }
+}
+
 async function signOut(callServer = true): Promise<void> {
   const email = (await store.getAccount())?.email ?? null;
   if (callServer && !__E2E__) {
@@ -344,6 +380,45 @@ async function sendFill(ctx: { tabId: number; frameId: number; field: FieldKind;
   await chrome.tabs.sendMessage(ctx.tabId, { type: "fill", field: ctx.field, ...data }, { frameId: ctx.frameId });
   audit({ event_type: "autofill", target_type: "item", target_id: itemId });
 }
+
+// ------------------------------------------------------------------ toolbar badge
+
+/** The number of saved logins for the tab's site on the toolbar icon, while unlocked. */
+async function updateBadge(tabId: number, url: string | undefined): Promise<void> {
+  try {
+    let text = "";
+    if (url && /^https?:/.test(url) && (await isUnlocked())) {
+      const m = await matchFor(url);
+      const n = m.lookalike ? 0 : m.matches.length;
+      text = n ? (n > 9 ? "9+" : String(n)) : "";
+    }
+    await chrome.action.setBadgeText({ tabId, text });
+    if (text) await chrome.action.setBadgeBackgroundColor({ tabId, color: "#3a3a3a" });
+  } catch {
+    /* tab closed or not scriptable */
+  }
+}
+
+async function clearBadges(): Promise<void> {
+  try {
+    const tabs = await chrome.tabs.query({});
+    await Promise.all(tabs.map((t) => (t.id ? chrome.action.setBadgeText({ tabId: t.id, text: "" }).catch(() => {}) : undefined)));
+  } catch {
+    /* ignore */
+  }
+}
+
+async function refreshActiveBadge(): Promise<void> {
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+  if (tab?.id) await updateBadge(tab.id, tab.url);
+}
+
+chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
+  if (info.status === "complete" || info.url) void updateBadge(tabId, tab.url);
+});
+chrome.tabs.onActivated.addListener(({ tabId }) => {
+  void chrome.tabs.get(tabId).then((t) => updateBadge(tabId, t.url)).catch(() => {});
+});
 
 function menuItems(m: MatchResult & { matches: any[] }, field: FieldKind) {
   return m.matches
@@ -494,6 +569,15 @@ async function handleContent(msg: NonNullable<ReturnType<typeof validateContentM
         createdAt: Date.now(),
         visible: true,
       };
+      // Opened on focus, not by a click: only when unlocked and there is something to offer,
+      // so a locked vault or an unknown site never gets a menu pushed at the user.
+      if (msg.type === "cs:open-menu" && msg.auto) {
+        if (!(await isUnlocked())) return {};
+        if (msg.formKind !== "signup") {
+          const m = await matchFor(ctx.url, ctx.topUrl);
+          if (m.lookalike || !menuItems(m, ctx.field).length) return {};
+        }
+      }
       if (msg.type === "cs:shortcut-fill" && (await isUnlocked())) {
         await touch();
         const m = await matchFor(ctx.url, ctx.topUrl);
@@ -731,12 +815,16 @@ async function onPageMessage(raw: any, sender: chrome.runtime.MessageSender): Pr
       const acct = await store.getAccount();
       const unlocked = acct ? await isUnlocked() : false;
       const remembered = acct ? null : await store.getRememberedEmail();
+      // Only an account from before the Secret Key was retired still needs one, and only
+      // when this device does not remember it.
+      const legacy = acct?.keyset?.version === 1;
       return {
         signedIn: !!acct,
-        rememberedEmail: remembered && (await loadSecretKey(remembered)) ? remembered : null,
+        rememberedEmail: remembered || null,
         unlocked,
         email: acct?.email ?? null,
-        hasSecretKey: acct ? !!(await loadSecretKey(acct.email)) : false,
+        hasSecretKey: acct ? !legacy || !!(await loadSecretKey(acct.email)) : false,
+        needsSecretKey: acct ? legacy && !(await loadSecretKey(acct.email)) : false,
         mfaPending: !!loginCtx,
         vaultOrigin: await vaultOrigin(),
         defaultOrigin: VAULT_ORIGIN,
@@ -761,54 +849,84 @@ async function onPageMessage(raw: any, sender: chrome.runtime.MessageSender): Pr
     case "signin": {
       const { email, password } = a as { email: string; password: string };
       const normalized = String(email ?? "").trim().toLowerCase();
-      // Signing back in after the server ended the session: the Secret Key is still on this device.
+      // An older account signing back in: its Secret Key may still be on this device.
       const remembered = normalized === (await store.getRememberedEmail()) ? await loadSecretKey(normalized) : null;
-      const secretKey = String(a.secretKey ?? "") || remembered || "";
-      const v = await e.call<{ valid: boolean }>("validate_secret_key", { secret_key: secretKey });
-      if (!v.valid) return { error: "That Secret Key isn't valid. Check your Emergency Kit." };
+      const typed = String(a.secretKey ?? "").trim();
+      if (typed) {
+        const v = await e.call<{ valid: boolean }>("validate_secret_key", { secret_key: typed });
+        if (!v.valid) return { error: "That Secret Key isn't valid. Check your Emergency Kit.", needSecretKey: true };
+      }
+      const secretKey = typed || remembered || "";
       try {
-        const r = await loginPassword(e, api, email, password, secretKey);
-        loginCtx = { email: normalized, secretKey, mfaToken: r.mfaToken };
+        const r = await loginPassword(e, api, normalized, String(password ?? ""), secretKey);
+        loginCtx = { email: normalized, secretKey: r.legacy ? secretKey : "", mfaToken: r.mfaToken, legacy: r.legacy, password: r.legacy ? String(password) : null };
         return { mfa: r.methods };
       } catch (err) {
-        return { error: "Sign-in failed. Check your email, master password and Secret Key." + (err instanceof ApiError && err.status === 429 ? " Too many attempts; wait and retry." : "") };
+        if (err instanceof SecretKeyNeededError) {
+          return {
+            needSecretKey: true,
+            error: "This account was created before Secret Keys were retired. Enter it once from your Emergency Kit; after this sign-in it is no longer needed.",
+          };
+        }
+        const tooMany = err instanceof ApiError && err.status === 429;
+        return {
+          error: tooMany
+            ? "Too many attempts. Wait a few minutes and try again."
+            : secretKey
+              ? "Sign-in failed. Check your email, master password and Secret Key."
+              : "Sign-in failed. Check your email and master password.",
+        };
       }
     }
     case "mfa": {
       if (!loginCtx) return { error: "Start sign-in again." };
       try {
-        const s = await api.verifyMfa({ mfa_token: loginCtx.mfaToken, code: String(a.code ?? ""), device_name: deviceName(), persistent: true });
+        const code = String(a.code ?? "").replace(/\s/g, "");
+        const s = await api.verifyMfa({ mfa_token: loginCtx.mfaToken, code, device_name: deviceName(), persistent: true });
         memToken = s.session_token;
         await completeLogin(e, api);
-        const keyset = await api.keyset();
+        let keyset = await api.keyset();
         await store.setAccount({ email: loginCtx.email, userId: s.user_id, token: s.session_token, keyset });
-        await saveSecretKey(loginCtx.email, loginCtx.secretKey);
+        if (loginCtx.legacy) {
+          keyset = (await retireLegacyKey(loginCtx.email, loginCtx.password ?? "", loginCtx.secretKey)) ?? keyset;
+          await store.setAccount({ email: loginCtx.email, userId: s.user_id, token: s.session_token, keyset });
+        } else {
+          await forgetSecretKey();
+        }
         await store.setRememberedEmail(null);
         loginCtx = null;
         memToken = null;
         await persistSession();
         await touch();
         await syncNow(true);
+        void refreshActiveBadge();
         return { ok: true };
       } catch (err) {
-        return { error: err instanceof ApiError && err.status === 401 ? "Incorrect code." : "Verification failed." };
+        return { error: err instanceof ApiError && err.status === 401 ? "Incorrect code. Enter the 6-digit code from your authenticator app, or a backup code." : "Verification failed. Try again." };
       }
     }
     case "unlock": {
       const acct = await store.getAccount();
       if (!acct) return { error: "Not signed in." };
-      const sk = (a.secretKey as string | undefined) || (await loadSecretKey(acct.email));
-      if (!sk) return { error: "Enter your Secret Key." };
+      const legacy = acct.keyset?.version === 1;
+      const typed = String(a.secretKey ?? "").trim();
+      const sk = legacy ? typed || (await loadSecretKey(acct.email)) : null;
+      const password = String(a.password ?? "");
       try {
-        await unlockLocal(e, acct.keyset, String(a.password ?? ""), sk);
-      } catch {
-        return { error: "Incorrect master password." };
+        await unlockLocal(e, acct.keyset, password, sk);
+      } catch (err) {
+        if (err instanceof SecretKeyNeededError) return { error: "Enter your Secret Key.", needSecretKey: true };
+        return { error: legacy ? "Incorrect master password or Secret Key." : "Incorrect master password." };
       }
-      if (a.secretKey) await saveSecretKey(acct.email, sk);
+      if (legacy && sk) {
+        const keyset = await retireLegacyKey(acct.email, password, sk);
+        if (keyset) await store.setAccount({ ...acct, keyset });
+      }
       await persistSession();
       await applyCache();
       await touch();
       void syncNow();
+      void refreshActiveBadge();
       notifyExternal({ type: "unlocked" });
       // Opened from an inline menu / save prompt: let it continue, and close the unlock UI.
       const requested = Date.now() - unlockRequestedAt < 5 * 60_000;

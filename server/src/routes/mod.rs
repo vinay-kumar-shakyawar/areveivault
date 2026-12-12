@@ -75,6 +75,8 @@ pub fn router(state: AppState) -> Router {
         .route("/account/mfa/totp/confirm", post(recovery::totp_change_confirm))
         .route("/account/mfa/reset", delete(recovery::mfa_reset_cancel_signed_in))
         .route("/account/recovery-code", put(recovery::put_recovery_code).delete(recovery::delete_recovery_code))
+        .route("/account/phone", put(account::put_phone))
+        .route("/account/delete", post(account::delete_account))
         // new unlock secrets for a signed-in account (retires the Secret Key of an older account)
         .route("/account/rekey/start", post(recovery::rekey_start))
         .route("/account/rekey/finish", post(recovery::rekey_finish))
@@ -128,6 +130,7 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/contact/self-host",
             post(contact::self_host).layer(DefaultBodyLimit::max(contact::FORM_LIMIT)),
         )
+        .route("/api/v1/contact/support", post(contact::support).layer(DefaultBodyLimit::max(contact::FORM_LIMIT)))
         .layer(DefaultBodyLimit::max(JSON_LIMIT))
         .layer(SetResponseHeaderLayer::overriding(CACHE_CONTROL, HeaderValue::from_static("no-store")))
         .layer(SetResponseHeaderLayer::overriding(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")))

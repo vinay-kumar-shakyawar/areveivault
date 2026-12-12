@@ -50,11 +50,11 @@ async fn shareable_item(tx: &mut Tx, user: &AuthUser, item_id: Uuid) -> ApiResul
     Ok((vault_id, share_key_version))
 }
 
-type ShareDbRow = (Uuid, Uuid, String, Option<Uuid>, String, i32, i64, String, Option<Value>);
+type ShareDbRow = (Uuid, Uuid, String, Option<Uuid>, String, i32, i64, String, Option<Value>, Option<String>);
 
 /// Shares as listed to people who can see the item. Public keys only for accounts that have accepted.
 pub const SHARE_SELECT: &str = "SELECT s.id, s.item_id, s.recipient_email, s.recipient_id, s.role, s.key_version, s.created_at,
-            su.email, k.keyset->'public_keys'
+            su.email, k.keyset->'public_keys', s.note
      FROM item_shares s
      JOIN users su ON su.id = s.shared_by
      LEFT JOIN users ru ON ru.id = s.recipient_id AND ru.status = 'active'
@@ -63,7 +63,7 @@ pub const SHARE_SELECT: &str = "SELECT s.id, s.item_id, s.recipient_email, s.rec
 pub fn share_json(r: &ShareDbRow) -> Value {
     json!({
         "id": r.0, "item_id": r.1, "recipient_email": r.2, "recipient_id": r.3, "role": r.4,
-        "key_version": r.5, "created_at": r.6, "shared_by": r.7, "public_keys": r.8,
+        "key_version": r.5, "created_at": r.6, "shared_by": r.7, "public_keys": r.8, "note": r.9,
     })
 }
 
@@ -84,15 +84,17 @@ async fn one_share(tx: &mut Tx, share_id: Uuid) -> ApiResult<Value> {
 
 /// A share as its recipient sees it: id, item, role, shared at, key version, sealed key,
 /// signature, grantor, sharer's email, grantor's public keys.
-type IncomingShareRow = (Uuid, Uuid, String, i64, i32, String, String, Uuid, String, Value);
+type IncomingShareRow = (Uuid, Uuid, String, i64, i32, String, String, Uuid, String, Value, Option<String>);
 
 /// Items shared with `user`, with the grant that opens each. Read across organizations, so
 /// every row is filtered on the recipient here, not by row-level security.
 pub async fn shared_with_me(st: &AppState, user_id: Uuid) -> ApiResult<Vec<Value>> {
     let mut tx = st.system_tx().await?;
     let shares: Vec<IncomingShareRow> = sqlx::query_as(
-        "SELECT s.id, s.item_id, s.role, s.created_at, s.key_version, s.wrapped, s.signature, s.grantor_id, su.email, gk.keyset->'public_keys'
+        "SELECT s.id, s.item_id, s.role, s.created_at, s.key_version, s.wrapped, s.signature, s.grantor_id, su.email, gk.keyset->'public_keys',
+                COALESCE(s.note, vs.note)
          FROM item_shares s
+         LEFT JOIN vault_shares vs ON vs.id = s.vault_share_id
          JOIN items i ON i.id = s.item_id
          JOIN users su ON su.id = s.shared_by
          JOIN keysets gk ON gk.user_id = s.grantor_id
@@ -113,10 +115,10 @@ pub async fn shared_with_me(st: &AppState, user_id: Uuid) -> ApiResult<Vec<Value
     tx.commit().await?;
     Ok(shares
         .into_iter()
-        .filter_map(|(id, item_id, role, created_at, key_version, wrapped, signature, grantor, shared_by, grantor_pk)| {
+        .filter_map(|(id, item_id, role, created_at, key_version, wrapped, signature, grantor, shared_by, grantor_pk, note)| {
             let item = items.iter().find(|i| i.0 == item_id)?;
             Some(json!({
-                "share_id": id, "role": role, "shared_by": shared_by, "shared_at": created_at,
+                "share_id": id, "role": role, "shared_by": shared_by, "shared_at": created_at, "note": note,
                 "grant": {
                     "keyring_id": format!("item:{item_id}"), "key_version": key_version, "recipient_id": user_id,
                     "grantor_id": grantor, "wrapped": wrapped, "signature": signature,
@@ -136,6 +138,35 @@ fn accept_link(st: &AppState, token: &str) -> String {
 pub struct CreateShareReq {
     email: String,
     role: String,
+    /// A message for the recipient, written by the sharer (e.g. what the login is for). It is
+    /// sent in the notification email and shown under "Shared with me", so it is plain text the
+    /// server can read: the web app says so next to the field.
+    #[serde(default)]
+    note: Option<String>,
+}
+
+pub const MAX_NOTE_CHARS: usize = 500;
+
+/// The sharer's note, trimmed; `None` when empty.
+pub fn clean_note(note: Option<&str>) -> ApiResult<Option<String>> {
+    let n = note.unwrap_or_default().trim();
+    if n.is_empty() {
+        return Ok(None);
+    }
+    if n.chars().count() > MAX_NOTE_CHARS {
+        return Err(AppError::bad_request(format!("the note can be at most {MAX_NOTE_CHARS} characters")));
+    }
+    // Line breaks stay; every other control character goes.
+    Ok(Some(n.chars().filter(|c| *c == '\n' || !c.is_control()).collect()))
+}
+
+fn access(role: &str, many: bool) -> &'static str {
+    match (role == "editor", many) {
+        (true, false) => "Can view and edit it",
+        (false, false) => "Can view it",
+        (true, true) => "Can view and edit them",
+        (false, true) => "Can view them",
+    }
 }
 
 pub async fn create_share(
@@ -149,6 +180,7 @@ pub async fn create_share(
     ratelimit::ip(&st, &meta, "share").await?;
     let email = normalize_email(&r.email)?;
     valid_role(&r.role)?;
+    let note = clean_note(r.note.as_deref())?;
     if email == user.email {
         return Err(AppError::bad_request("this item is already yours"));
     }
@@ -175,7 +207,7 @@ pub async fn create_share(
         // Sharing again with someone who has it only changes what they may do.
         Some((id, Some(_))) => {
             notify = false;
-            sqlx::query("UPDATE item_shares SET role = $2 WHERE id = $1").bind(id).bind(&r.role).execute(&mut *tx).await?;
+            sqlx::query("UPDATE item_shares SET role = $2, note = COALESCE($3, note) WHERE id = $1").bind(id).bind(&r.role).bind(&note).execute(&mut *tx).await?;
             id
         }
         // Not accepted yet (the link was lost or ran out): start it over.
@@ -183,13 +215,14 @@ pub async fn create_share(
             if direct.is_none() {
                 claim_token = Some(new_token());
             }
-            sqlx::query("UPDATE item_shares SET role = $2, recipient_id = $3, claim_hash = $4, shared_by = $5, created_at = $6 WHERE id = $1")
+            sqlx::query("UPDATE item_shares SET role = $2, recipient_id = $3, claim_hash = $4, shared_by = $5, created_at = $6, note = $7 WHERE id = $1")
                 .bind(id)
                 .bind(&r.role)
                 .bind(direct)
                 .bind(claim_token.as_deref().map(hash_token))
                 .bind(user.user_id)
                 .bind(now)
+                .bind(&note)
                 .execute(&mut *tx)
                 .await?;
             id
@@ -204,8 +237,8 @@ pub async fn create_share(
                 claim_token = Some(new_token());
             }
             sqlx::query(
-                "INSERT INTO item_shares (id, org_id, item_id, recipient_email, recipient_id, role, shared_by, claim_hash, created_at)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+                "INSERT INTO item_shares (id, org_id, item_id, recipient_email, recipient_id, role, shared_by, claim_hash, created_at, note)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
             )
             .bind(id)
             .bind(user.org_id)
@@ -216,6 +249,7 @@ pub async fn create_share(
             .bind(user.user_id)
             .bind(claim_token.as_deref().map(hash_token))
             .bind(now)
+            .bind(&note)
             .execute(&mut *tx)
             .await?;
             audit::record(&mut tx, &st, &Actor::from(&user, &meta), Event::new("item_share", "item", item_id).vault(vault_id)).await?;
@@ -228,33 +262,29 @@ pub async fn create_share(
     st.publish(user.org_id, rev);
 
     if notify {
-        match &claim_token {
-            Some(token) => mail::send_to_user(
-                &st,
-                &email,
-                &format!("{} wants to share an item with you on Arevei Vault", user.email),
-                &[
-                    &format!("{} wants to share an item from their Arevei Vault with you.", user.email),
-                    "",
-                    "Create a free Arevei Vault account with this email address and the item is waiting under \"Shared with me\":",
-                    &accept_link(&st, token),
-                    "",
-                    "If you do not know the sender, ignore this email.",
-                ],
-            ),
-            None => mail::send_to_user(
-                &st,
-                &email,
-                &format!("{} shared an item with you on Arevei Vault", user.email),
-                &[
-                    &format!("{} shared an item from their Arevei Vault with you.", user.email),
-                    &format!("You {}.", if r.role == "editor" { "can view and edit it" } else { "can view it" }),
-                    "",
-                    "It is under \"Shared with me\" in your vault:",
-                    &format!("{}/signin", st.cfg.public_origin),
-                ],
-            ),
+        let mut msg = match &claim_token {
+            Some(_) => mail::Msg::new(format!("{} wants to share an item with you on Arevei Vault", user.email), "An item is waiting for you")
+                .preheader(note.clone().unwrap_or_else(|| format!("{} wants to share an item from their vault with you.", user.email)))
+                .p(format!("{} wants to share an item from their Arevei Vault with you.", user.email)),
+            None => mail::Msg::new(format!("{} shared an item with you on Arevei Vault", user.email), "An item was shared with you")
+                .preheader(note.clone().unwrap_or_else(|| format!("{} shared an item from their vault with you.", user.email)))
+                .p(format!("{} shared an item from their Arevei Vault with you.", user.email)),
+        };
+        if let Some(n) = &note {
+            msg = msg.note(&user.email, n);
         }
+        msg = msg.facts([("Shared by", user.email.as_str()), ("Access", access(&r.role, false))]);
+        msg = match &claim_token {
+            Some(token) => msg
+                .p("Create a free Arevei Vault account with this email address and the item is waiting under \"Shared with me\".")
+                .button("Create your free account", accept_link(&st, token))
+                .small("The item stays encrypted end to end: only you and the sender can open it. If you do not know the sender, ignore this email."),
+            None => msg
+                .p("It is under \"Shared with me\" in your vault.")
+                .button("Open Shared with me", format!("{}/signin", st.cfg.public_origin))
+                .small("The item stays encrypted end to end: only you and the people it is shared with can open it."),
+        };
+        mail::send_to_user(&st, &email, msg);
     }
     Ok(Json(share))
 }
@@ -327,8 +357,9 @@ pub async fn delete_share(
         mail::send_to_user(
             &st,
             &email,
-            &format!("{} stopped sharing an item with you on Arevei Vault", user.email),
-            &[&format!("{} no longer shares one of their Arevei Vault items with you. It is gone from \"Shared with me\".", user.email)],
+            mail::Msg::new(format!("{} stopped sharing an item with you on Arevei Vault", user.email), "An item is no longer shared with you")
+                .p(format!("{} no longer shares one of their Arevei Vault items with you. It is gone from \"Shared with me\".", user.email))
+                .small("If you still need it, ask the sender to share it again."),
         );
     }
     Ok(StatusCode::NO_CONTENT)
@@ -425,16 +456,16 @@ pub async fn apply_vault_shares(tx: &mut Tx, item_id: Uuid, vault_id: Uuid, now:
     Ok(())
 }
 
-type VaultShareRow = (Uuid, Uuid, String, String, i64, String, bool);
+type VaultShareRow = (Uuid, Uuid, String, String, i64, String, bool, Option<String>);
 
 const VAULT_SHARE_SELECT: &str = "SELECT vs.id, vs.vault_id, vs.recipient_email, vs.role, vs.created_at, su.email,
-            EXISTS (SELECT 1 FROM users ru WHERE ru.email = vs.recipient_email AND ru.status = 'active')
+            EXISTS (SELECT 1 FROM users ru WHERE ru.email = vs.recipient_email AND ru.status = 'active'), vs.note
      FROM vault_shares vs JOIN users su ON su.id = vs.shared_by";
 
 fn vault_share_json(r: &VaultShareRow) -> Value {
     json!({
         "id": r.0, "vault_id": r.1, "recipient_email": r.2, "role": r.3, "created_at": r.4,
-        "shared_by": r.5, "has_account": r.6,
+        "shared_by": r.5, "has_account": r.6, "note": r.7,
     })
 }
 
@@ -473,6 +504,7 @@ pub async fn create_vault_share(
     ratelimit::ip(&st, &meta, "share").await?;
     let email = normalize_email(&r.email)?;
     valid_role(&r.role)?;
+    let note = clean_note(r.note.as_deref())?;
     if email == user.email {
         return Err(AppError::bad_request("this project is already yours"));
     }
@@ -488,12 +520,12 @@ pub async fn create_vault_share(
         .await?;
     let (share_id, new) = match existing {
         Some((id,)) => {
-            sqlx::query("UPDATE vault_shares SET role = $2 WHERE id = $1").bind(id).bind(&r.role).execute(&mut *tx).await?;
+            sqlx::query("UPDATE vault_shares SET role = $2, note = COALESCE($3, note) WHERE id = $1").bind(id).bind(&r.role).bind(&note).execute(&mut *tx).await?;
             (id, false)
         }
         None => {
             let id = Uuid::new_v4();
-            sqlx::query("INSERT INTO vault_shares (id, org_id, vault_id, recipient_email, role, shared_by, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)")
+            sqlx::query("INSERT INTO vault_shares (id, org_id, vault_id, recipient_email, role, shared_by, created_at, note) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)")
                 .bind(id)
                 .bind(user.org_id)
                 .bind(vault_id)
@@ -501,6 +533,7 @@ pub async fn create_vault_share(
                 .bind(&r.role)
                 .bind(user.user_id)
                 .bind(now)
+                .bind(&note)
                 .execute(&mut *tx)
                 .await?;
             (id, true)
@@ -533,17 +566,21 @@ pub async fn create_vault_share(
     nudge_orgs(&st, &orgs).await?;
 
     if new {
-        let what = format!("a project ({items} {})", if items == 1 { "item" } else { "items" });
-        let can = format!("You {}.", if r.role == "editor" { "can view and edit them" } else { "can view them" });
-        let mut lines = vec![format!("{} shared {what} from their Arevei Vault with you.", user.email), can, String::new()];
-        if account.is_some() {
-            lines.push("The items are under \"Shared with me\" in your vault:".into());
-        } else {
-            lines.push("Create a free Arevei Vault account with this email address and the items are waiting under \"Shared with me\":".into());
+        let count = format!("{items} {}", if items == 1 { "item" } else { "items" });
+        let mut msg = mail::Msg::new(format!("{} shared a project with you on Arevei Vault", user.email), "A project was shared with you")
+            .preheader(note.clone().unwrap_or_else(|| format!("{} shared a project ({count}) with you.", user.email)))
+            .p(format!("{} shared a project from their Arevei Vault with you. Items added to it later are shared with you too.", user.email));
+        if let Some(n) = &note {
+            msg = msg.note(&user.email, n);
         }
-        lines.push(format!("{}/signin", st.cfg.public_origin));
-        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
-        mail::send_to_user(&st, &email, &format!("{} shared a project with you on Arevei Vault", user.email), &lines);
+        msg = msg.facts([("Shared by", user.email.clone()), ("Items", count), ("Access", access(&r.role, true).to_string())]);
+        msg = if account.is_some() {
+            msg.p("The items are under \"Shared with me\" in your vault.").button("Open Shared with me", format!("{}/signin", st.cfg.public_origin))
+        } else {
+            msg.p("Create a free Arevei Vault account with this email address and the items are waiting under \"Shared with me\".")
+                .button("Create your free account", format!("{}/signin", st.cfg.public_origin))
+        };
+        mail::send_to_user(&st, &email, msg.small("Everything stays encrypted end to end. If you do not know the sender, ignore this email."));
     }
     Ok(Json(vault_share_json(&row)))
 }
@@ -577,8 +614,9 @@ pub async fn delete_vault_share(
     mail::send_to_user(
         &st,
         &email,
-        &format!("{} stopped sharing a project with you on Arevei Vault", user.email),
-        &[&format!("{} no longer shares one of their Arevei Vault projects with you. Its items are gone from \"Shared with me\".", user.email)],
+        mail::Msg::new(format!("{} stopped sharing a project with you on Arevei Vault", user.email), "A project is no longer shared with you")
+            .p(format!("{} no longer shares one of their Arevei Vault projects with you. Its items are gone from \"Shared with me\".", user.email))
+            .small("If you still need them, ask the sender to share the project again."),
     );
     Ok(StatusCode::NO_CONTENT)
 }

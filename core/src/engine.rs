@@ -116,6 +116,9 @@ pub struct ShareRow {
     /// The recipient's public keys, once they have an account.
     #[serde(default)]
     pub public_keys: Option<PublicKeys>,
+    /// The note sent with the share, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// An item someone shared with me: its row, plus the grant that hands me its share key.
@@ -128,6 +131,9 @@ pub struct SharedItemRow {
     pub shared_by: String,
     #[serde(default)]
     pub shared_at: i64,
+    /// The note the sharer wrote for me, if any (plain text from the server).
+    #[serde(default)]
+    pub note: Option<String>,
     pub grant: KeyGrant,
     /// The grantor's public keys as the server reports them (see `sync_apply`).
     pub grantor_public_keys: PublicKeys,
@@ -194,6 +200,7 @@ struct Incoming {
     role: String,
     shared_by: String,
     shared_at: i64,
+    note: Option<String>,
 }
 
 struct CachedItem {
@@ -806,7 +813,7 @@ impl Engine {
                 match opened {
                     Ok((it, sk)) => {
                         self.high_water.insert(row.id.clone(), row.version);
-                        let incoming = Incoming { share_id: s.share_id, role: s.role, shared_by: s.shared_by, shared_at: s.shared_at };
+                        let incoming = Incoming { share_id: s.share_id, role: s.role, shared_by: s.shared_by, shared_at: s.shared_at, note: s.note };
                         self.items.insert(row.id.clone(), CachedItem { row, item: it, share_key: Some(sk), incoming: Some(incoming) });
                     }
                     Err(_) => {
@@ -1003,7 +1010,7 @@ impl Engine {
                 None => vault.and_then(|v| v.row.role.clone()),
             },
             "shared_in": c.incoming.as_ref().map(|i| json!({
-                "share_id": i.share_id, "role": i.role, "shared_by": i.shared_by, "shared_at": i.shared_at,
+                "share_id": i.share_id, "role": i.role, "shared_by": i.shared_by, "shared_at": i.shared_at, "note": i.note,
             })),
             "shares": if c.incoming.is_some() { json!([]) } else { json!(self.shares.get(&c.row.id).cloned().unwrap_or_default()) },
             "can_share": self.can_share(c),

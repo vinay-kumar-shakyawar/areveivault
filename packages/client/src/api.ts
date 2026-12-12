@@ -65,6 +65,8 @@ export interface AccountSecurity {
   backup_codes: { remaining: number; total: number };
   recovery_code: { created_at: number } | null;
   mfa_reset: MfaResetState | null;
+  /** Primary phone number (+ and digits), if one was given. */
+  phone?: string | null;
 }
 
 export interface KeyGrant {
@@ -103,6 +105,8 @@ export interface VaultShare {
   created_at: number;
   /** Whether an account uses that address yet. */
   has_account: boolean;
+  /** The note sent with the share, if any. */
+  note?: string | null;
 }
 
 /** One person an item is shared with. */
@@ -118,6 +122,8 @@ export interface ItemShare {
   created_at: number;
   /** Version of the share key they hold. 0: none yet. */
   key_version: number;
+  /** The note sent with the share, if any. */
+  note?: string | null;
   public_keys: { x25519: string; ed25519: string } | null;
 }
 
@@ -181,6 +187,8 @@ export class Api {
     registration_upload: string;
     keyset: unknown;
     org_bootstrap?: unknown;
+    /** Primary phone number with country code, for support to confirm who someone is. */
+    phone?: string;
   }) =>
     this.request<{ pending_token: string; totp_secret: string; otpauth_uri: string; backup_codes?: string[] }>(
       "POST",
@@ -234,6 +242,10 @@ export class Api {
   cancelMfaReset = () => this.request<void>("DELETE", "/account/mfa/reset");
   putRecoveryCode = (b: { proof: string; auth: string; wrapped_ask: string }) => this.request<void>("PUT", "/account/recovery-code", b);
   deleteRecoveryCode = () => this.request<void>("DELETE", "/account/recovery-code");
+  /** The primary phone number on the account (`""` removes it). */
+  putPhone = (phone: string) => this.request<{ phone: string | null }>("PUT", "/account/phone", { phone });
+  /** Delete the signed-in account for good. `proof` is a fresh `mfa_token`; `confirm_email` must be the account's address. */
+  deleteAccount = (b: { proof: string; confirm_email: string }) => this.request<void>("POST", "/account/delete", b);
   /** New unlock secrets for the signed-in account: a fresh OPAQUE registration, then the re-wrapped keyset. */
   rekeyStart = (b: { proof: string; registration_request: string }) =>
     this.request<{ rekey_token: string; registration_response: string }>("POST", "/account/rekey/start", b);
@@ -250,16 +262,17 @@ export class Api {
   restoreItem = (id: string) => this.request<any>("POST", `/items/${encodeURIComponent(id)}/restore`);
 
   // ---- sharing single items by email ----
-  createShare = (itemId: string, email: string, role: string) =>
-    this.request<ItemShare>("POST", `/items/${encodeURIComponent(itemId)}/shares`, { email, role });
+  /** `note` is plain text for the recipient: it is emailed to them, so it is not encrypted. */
+  createShare = (itemId: string, email: string, role: string, note?: string) =>
+    this.request<ItemShare>("POST", `/items/${encodeURIComponent(itemId)}/shares`, { email, role, note: note?.trim() || undefined });
   /** Change what the person may do, and/or hand them the item's share key. */
   updateShare = (itemId: string, shareId: string, b: { role?: string; grant?: KeyGrant }) =>
     this.request<ItemShare>("PUT", `/items/${encodeURIComponent(itemId)}/shares/${encodeURIComponent(shareId)}`, b);
   deleteShare = (itemId: string, shareId: string) =>
     this.request<void>("DELETE", `/items/${encodeURIComponent(itemId)}/shares/${encodeURIComponent(shareId)}`);
   /** Share a whole project: every item in the vault, now and later. */
-  createVaultShare = (vaultId: string, email: string, role: string) =>
-    this.request<VaultShare>("POST", `/vaults/${encodeURIComponent(vaultId)}/shares`, { email, role });
+  createVaultShare = (vaultId: string, email: string, role: string, note?: string) =>
+    this.request<VaultShare>("POST", `/vaults/${encodeURIComponent(vaultId)}/shares`, { email, role, note: note?.trim() || undefined });
   deleteVaultShare = (vaultId: string, shareId: string) =>
     this.request<void>("DELETE", `/vaults/${encodeURIComponent(vaultId)}/shares/${encodeURIComponent(shareId)}`);
   /** Accept a share from the link that was emailed to this account's address. */

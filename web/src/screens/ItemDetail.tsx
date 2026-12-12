@@ -17,7 +17,7 @@ import {
   XCircle,
 } from "lucide-react";
 import type { ItemDetail as Detail, VaultSummary } from "@arevei/client";
-import { Avatar, Badge, Button, Field, IconButton, Input, Modal, Select, Status } from "@arevei/ui";
+import { Avatar, Badge, Button, Field, IconButton, Input, Modal, Select, Status, Textarea } from "@arevei/ui";
 import { TotpRow, ValueRow, type AuditCtx } from "../components/Secret";
 import {
   api,
@@ -198,6 +198,11 @@ export function ItemDetail({ id, onEdit, onBack, onClosed }: { id: string; onEdi
                 <div className="text-[12px] text-muted">
                   {incoming.role === "editor" ? "You can view and edit it." : "You can view it."} Shared {fmt(incoming.shared_at)}.
                 </div>
+                {incoming.note ? (
+                  <blockquote className="mt-2 whitespace-pre-wrap border-l-2 border-line pl-3 text-[13px] text-fg" data-testid="shared-in-message">
+                    {incoming.note}
+                  </blockquote>
+                ) : null}
               </div>
               <Button size="sm" disabled={busy} onClick={() => setCopyOpen(true)} data-testid="shared-in-copy">
                 Save a copy
@@ -387,7 +392,7 @@ export function ItemDetail({ id, onEdit, onBack, onClosed }: { id: string; onEdi
       </div>
 
       <Modal open={shareOpen} onClose={() => setShareOpen(false)} title={`Share “${it.title}”`} testId="share-dialog">
-        <SharePanel itemId={d.id} shares={shares} />
+        <SharePanel itemId={d.id} shares={shares} title={d.item.title} />
       </Modal>
 
       <Modal open={copyOpen} onClose={() => setCopyOpen(false)} title="Save a copy to my vault">
@@ -421,6 +426,34 @@ export function ItemDetail({ id, onEdit, onBack, onClosed }: { id: string; onEdi
 
 type Share = Detail["shares"][number];
 
+export const NOTE_MAX = 500;
+
+/**
+ * The optional message that goes with a share. It is emailed to the recipient and shown under
+ * "Shared with me", so it travels as plain text: the hint says never to put a secret in it.
+ */
+export function ShareNoteField({ id, value, onChange, title }: { id: string; value: string; onChange: (v: string) => void; title?: string }) {
+  const insertTitle = () => onChange((value.trim() ? `${value.trim()} ` : "") + (title ?? "").slice(0, NOTE_MAX));
+  return (
+    <Field
+      label={
+        <span className="flex items-center justify-between gap-2">
+          <span>Note for the recipient (optional)</span>
+          {title ? (
+            <button type="button" className="text-[12px] font-normal text-muted underline underline-offset-2 hover:text-fg" onClick={insertTitle} data-testid={`${id}-insert-title`}>
+              Add its name
+            </button>
+          ) : null}
+        </span>
+      }
+      htmlFor={id}
+      hint={`Tell them what this is for, e.g. "Admin login for the Acme website". It is sent in the email and is not encrypted, so never put a password here. ${value.length}/${NOTE_MAX}`}
+    >
+      <Textarea id={id} rows={2} maxLength={NOTE_MAX} value={value} onChange={(e) => onChange(e.target.value)} placeholder="What is this, and what should they do with it?" data-testid={id} />
+    </Field>
+  );
+}
+
 /** Where a share stands, in the sharer's words. */
 function shareStatus(sh: Share): string {
   if (!sh.recipient_id) return "Email sent, waiting for them to accept";
@@ -428,9 +461,10 @@ function shareStatus(sh: Share): string {
 }
 
 /** Who can open this one item, Google-Drive style: add people by email, change or remove access. */
-function SharePanel({ itemId, shares }: { itemId: string; shares: Share[] }) {
+function SharePanel({ itemId, shares, title }: { itemId: string; shares: Share[]; title?: string }) {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<"viewer" | "editor">("viewer");
+  const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -455,8 +489,9 @@ function SharePanel({ itemId, shares }: { itemId: string; shares: Share[] }) {
           e.preventDefault();
           const to = email.trim().toLowerCase();
           void run(async () => {
-            await shareItem(itemId, to, role);
+            await shareItem(itemId, to, role, note);
             setEmail("");
+            setNote("");
           }, `Shared with ${to}. We sent them an email.`);
         }}
         data-testid="share-form"
@@ -484,6 +519,7 @@ function SharePanel({ itemId, shares }: { itemId: string; shares: Share[] }) {
             Share
           </Button>
         </div>
+        <ShareNoteField id="share-note" value={note} onChange={setNote} title={title} />
         <p className="text-[12px] text-muted">
           Only this item is shared, not the vault it is in. They get an email saying you shared it. Someone without an Arevei Vault account can create one with that address to open it.
         </p>
@@ -503,6 +539,7 @@ function SharePanel({ itemId, shares }: { itemId: string; shares: Share[] }) {
                   {shareStatus(sh)}
                   {sh.shared_by ? ` · shared by ${sh.shared_by}` : ""}
                 </div>
+                {sh.note ? <div className="truncate text-[12px] italic text-muted" title={sh.note}>“{sh.note}”</div> : null}
               </div>
               <Select
                 aria-label={`Access for ${sh.recipient_email}`}

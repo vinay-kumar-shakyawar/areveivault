@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Get help — Arevei Vault</title>
+  <meta name="description" content="Locked out, forgot your master password or stuck with the browser extension? Ask the Arevei Vault support team.">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#0a0a0a">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <svg width="0" height="0" class="sprite" aria-hidden="true" focusable="false">
+    <defs>
+      <linearGradient id="av-silver" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#e8e8e8"/>
+        <stop offset=".5" stop-color="#a8a9ad"/>
+        <stop offset="1" stop-color="#d4d4d4"/>
+      </linearGradient>
+      <symbol id="mark" viewBox="0 0 32 32">
+        <path class="mk-s" d="M16 3.5l10.5 4v7.9c0 6.5-4.4 11.3-10.5 13.6C9.9 26.7 5.5 21.9 5.5 15.4V7.5z" fill="none" stroke-width="1.8" stroke-linejoin="round"/>
+        <circle class="mk-f" cx="16" cy="14" r="2.8"/>
+        <path class="mk-f" d="M14.7 16h2.6l.9 5.4h-4.4z"/>
+      </symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></symbol>
+    </defs>
+  </svg>
+  <main class="support">
+    <div class="wrap support-grid">
+      <div class="support-intro">
+        <a class="support-brand" href="index.html"><svg width="32" height="32" aria-hidden="true"><use href="#mark"/></svg> Arevei Vault</a>
+        <h1>Get help</h1>
+        <p>Locked out, lost your authenticator app, or the browser extension won't sign in? Tell us what happened and our team will reply by email, usually within one working day.</p>
+        <h2>Before you write, try these</h2>
+        <ul class="support-tips">
+          <li><strong>Forgot your master password?</strong> If you created a recovery code, <a href="{{APP_URL}}/signin#forgot">replace your password yourself</a>.</li>
+          <li><strong>Lost your authenticator app?</strong> Sign in with one of the backup codes from your Emergency Kit instead of the 6-digit code.</li>
+          <li><strong>Extension says your details are wrong?</strong> Update it to the latest version from the <a href="install-extension.html">install guide</a>, then sign in with your email, master password and two-step code. You no longer need a Secret Key.</li>
+        </ul>
+        <h2>How we confirm it's you</h2>
+        <p>Before we change anything on an account, we call the phone number on it, and if needed ask you to show a government-issued ID on a short video call. Please don't send ID documents by email.</p>
+        <p class="support-warn"><strong>We never ask for your master password or your recovery code.</strong> Your vault is encrypted on your device, so nobody at Arevei can open it or reset the master password for you. Without a recovery code we can help you back into your account and your team's shared projects, but not into your Personal Vault.</p>
+      </div>
+      <form class="form" method="post" action="{{APP_URL}}/api/v1/contact/support" aria-labelledby="support-form-h">
+        <h4 id="support-form-h">Contact support</h4>
+        <div class="field">
+          <label for="sp-topic">What do you need help with?</label>
+          <select id="sp-topic" name="topic" required>
+            <option value="">Choose…</option>
+            <option value="forgot-password">I forgot my master password</option>
+            <option value="lost-2fa">I lost my authenticator app or backup codes</option>
+            <option value="locked-out">My account is locked or sign-in keeps failing</option>
+            <option value="extension">The browser extension isn't working</option>
+            <option value="delete-account">Delete my account</option>
+            <option value="billing">Plans and billing</option>
+            <option value="other">Something else</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="sp-name">Your name</label>
+          <input id="sp-name" name="name" type="text" autocomplete="name" maxlength="120" required>
+        </div>
+        <div class="field">
+          <label for="sp-email">Email address of your Arevei Vault account</label>
+          <input id="sp-email" name="email" type="email" autocomplete="email" maxlength="254" required>
+        </div>
+        <div class="field">
+          <label for="sp-phone">Phone number <span class="opt">with country code</span></label>
+          <input id="sp-phone" name="phone" type="tel" autocomplete="tel" maxlength="32" placeholder="+91 98765 43210" required>
+        </div>
+        <div class="field">
+          <label for="sp-message">What happened?</label>
+          <textarea id="sp-message" name="message" rows="5" maxlength="4000" required placeholder="What you tried, what you saw, and on which device or browser."></textarea>
+        </div>
+        <div class="hp" aria-hidden="true">
+          <label for="sp-website">Leave this field empty</label>
+          <input id="sp-website" name="website" type="text" tabindex="-1" autocomplete="off">
+        </div>
+        <button class="btn btn-primary" type="submit">Send to support <svg class="ic" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+        <p class="form-note">Never put a password in this form. We only use these details to answer you.</p>
+      </form>
+    </div>
+  </main>
+</body>
+</html>

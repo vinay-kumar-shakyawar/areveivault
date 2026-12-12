@@ -85,7 +85,7 @@ async fn user_email(st: &AppState, user_id: Uuid) -> ApiResult<Option<String>> {
 /// The `mfa` token issued by `/auth/login/finish` proves the master password
 /// (OPAQUE succeeded). A signed-in client runs that exchange again to authorize a sensitive
 /// change, so a stolen session alone cannot make it. Single use.
-async fn require_password_proof(st: &AppState, user: &AuthUser, proof: &str) -> ApiResult<()> {
+pub(super) async fn require_password_proof(st: &AppState, user: &AuthUser, proof: &str) -> ApiResult<()> {
     let data = tokens::take(st, "mfa", proof).await?;
     match data {
         Some(d) if d["user_id"].as_str() == Some(user.user_id.to_string().as_str()) => Ok(()),
@@ -110,7 +110,9 @@ pub async fn security(State(st): State<AppState>, user: AuthUser) -> ApiResult<J
         .bind(user.user_id)
         .fetch_optional(&st.db)
         .await?;
+    let (phone,): (Option<String>,) = sqlx::query_as("SELECT phone FROM users WHERE id = $1").bind(user.user_id).fetch_one(&st.db).await?;
     Ok(Json(json!({
+        "phone": phone,
         "email_enabled": st.can_email(),
         "authenticator_since": totp.map(|t| t.0),
         "backup_codes": { "remaining": mfa::backup_codes_remaining(&st, user.user_id).await?, "total": mfa::BACKUP_CODE_COUNT },
@@ -141,12 +143,11 @@ pub async fn regenerate_backup_codes(
     mail::send_to_user(
         &st,
         &user.email,
-        "New backup codes were created for your Arevei Vault account",
-        &[
-            "New two-step verification backup codes were just created for your account. The old codes no longer work.",
-            "",
-            "If this was not you, sign in, check the devices in Settings and write to us.",
-        ],
+        mail::Msg::new("New backup codes were created for your Arevei Vault account", "New backup codes were created")
+            .preheader("Your old backup codes no longer work.")
+            .p("New two-step verification backup codes were just created for your account. The old codes no longer work.")
+            .p("Keep the new codes with your Emergency Kit, printed or offline.")
+            .alert("Sign in, check the devices in Settings, and contact support."),
     );
     Ok(Json(json!({ "backup_codes": codes })))
 }
@@ -211,12 +212,10 @@ pub async fn totp_change_confirm(
     mail::send_to_user(
         &st,
         &user.email,
-        "Two-step verification was changed on your Arevei Vault account",
-        &[
-            "Your account was just moved to a new authenticator app from a signed-in device. The old authenticator and the old backup codes no longer work.",
-            "",
-            "If this was not you, someone has your master password and a signed-in device. Write to us straight away.",
-        ],
+        mail::Msg::new("Two-step verification was changed on your Arevei Vault account", "Your authenticator app was changed")
+            .preheader("The old authenticator and backup codes no longer work.")
+            .p("Your account was just moved to a new authenticator app from a signed-in device. The old authenticator and the old backup codes no longer work.")
+            .alert("Someone has your master password and a signed-in device. Contact support straight away."),
     );
     Ok(Json(json!({ "backup_codes": codes })))
 }
@@ -256,13 +255,11 @@ pub async fn drop_mfa_reset(st: &AppState, user_id: Uuid, email: &str, meta: &Re
         mail::send_to_user(
             st,
             email,
-            "The reset of two-step verification was cancelled",
-            &[
-                &format!("The reset of two-step verification on your Arevei Vault account was cancelled: {reason}."),
-                "Your authenticator app and backup codes work as before.",
-                "",
-                "If you did not ask for the reset in the first place, someone knows your master password. Write to us.",
-            ],
+            mail::Msg::new("The reset of two-step verification was cancelled", "The two-step verification reset was cancelled")
+                .preheader("Your authenticator app and backup codes work as before.")
+                .p(format!("The reset of two-step verification on your Arevei Vault account was cancelled: {reason}."))
+                .p("Your authenticator app and backup codes work as before.")
+                .alert("If you did not ask for the reset in the first place, someone knows your master password. Contact support."),
         );
     }
     Ok(())
@@ -309,17 +306,13 @@ pub async fn mfa_reset_request(State(st): State<AppState>, meta: ReqMeta, Body(r
     mail::send_to_user(
         &st,
         &email,
-        "Confirm the reset of two-step verification",
-        &[
-            "Someone signed in to your Arevei Vault account with your master password and asked to reset two-step verification, because the authenticator app is no longer available.",
-            "",
-            "To go ahead, open this link within 24 hours:",
-            &link(&st, "mfa-reset-confirm", &confirm),
-            "",
-            "The reset then takes effect after 7 days. Until then you can cancel it, and it is cancelled automatically if you sign in with your authenticator app.",
-            "",
-            "If this was not you, do not open the link. Someone knows your master password: write to us.",
-        ],
+        mail::Msg::new("Confirm the reset of two-step verification", "Confirm the two-step verification reset")
+            .preheader("Open the link within 24 hours to go ahead.")
+            .p("Someone signed in to your Arevei Vault account with your master password and asked to reset two-step verification, because the authenticator app is no longer available.")
+            .p("To go ahead, confirm within 24 hours:")
+            .button("Confirm the reset", link(&st, "mfa-reset-confirm", &confirm))
+            .p("The reset then takes effect after 7 days. Until then you can cancel it, and it is cancelled automatically if you sign in with your authenticator app.")
+            .alert("Do not open the link. Someone knows your master password: contact support."),
     );
     Ok(Json(json!({ "status": "email_sent" })))
 }
@@ -351,14 +344,13 @@ pub async fn mfa_reset_confirm(State(st): State<AppState>, meta: ReqMeta, Body(r
         mail::send_to_user(
             &st,
             &email,
-            "Two-step verification will be reset in 7 days",
-            &[
-                &format!("The reset of two-step verification on your Arevei Vault account is confirmed. It takes effect on {}.", when(now + MFA_RESET_WAIT)),
-                "After that, sign in with your master password and you will be asked to set up a new authenticator app.",
-                "",
-                "To cancel the reset, open this link, or sign in with your authenticator app:",
-                &link(&st, "mfa-reset-cancel", &cancel_token(&st, user_id, requested_at)),
-            ],
+            mail::Msg::new("Two-step verification will be reset in 7 days", "Two-step verification will be reset in 7 days")
+                .preheader(format!("The reset takes effect on {}.", when(now + MFA_RESET_WAIT)))
+                .p("The reset of two-step verification on your Arevei Vault account is confirmed.")
+                .facts([("Takes effect", when(now + MFA_RESET_WAIT))])
+                .p("After that, sign in with your master password and you will be asked to set up a new authenticator app.")
+                .p("To cancel the reset, use this link, or sign in with your authenticator app:")
+                .button("Cancel the reset", link(&st, "mfa-reset-cancel", &cancel_token(&st, user_id, requested_at))),
         );
     }
     Ok(Json(json!({ "status": "pending", "effective_at": now + MFA_RESET_WAIT })))
@@ -436,12 +428,10 @@ pub async fn mfa_reset_finish(State(st): State<AppState>, meta: ReqMeta, Body(r)
     mail::send_to_user(
         &st,
         &email,
-        "Two-step verification was reset on your Arevei Vault account",
-        &[
-            "The waiting period ended and a new authenticator app was set up for your account. The old authenticator and the old backup codes no longer work.",
-            "",
-            "If this was not you, write to us straight away.",
-        ],
+        mail::Msg::new("Two-step verification was reset on your Arevei Vault account", "Two-step verification was reset")
+            .preheader("A new authenticator app was set up for your account.")
+            .p("The waiting period ended and a new authenticator app was set up for your account. The old authenticator and the old backup codes no longer work.")
+            .alert("Contact support straight away."),
     );
     finish_login(&st, user_id, &r.device_name, &meta, true, r.persistent, Some(json!({ "backup_codes": codes }))).await
 }
@@ -481,12 +471,11 @@ pub async fn put_recovery_code(
     mail::send_to_user(
         &st,
         &user.email,
-        "A recovery code was created for your Arevei Vault account",
-        &[
-            "A recovery code was just created for your account. With it, this inbox and a two-step code, the master password can be replaced. Any earlier recovery code no longer works.",
-            "",
-            "Keep the code away from your Emergency Kit. If this was not you, sign in, remove the recovery code in Settings and write to us.",
-        ],
+        mail::Msg::new("A recovery code was created for your Arevei Vault account", "A recovery code was created")
+            .preheader("Keep it apart from your Emergency Kit.")
+            .p("A recovery code was just created for your account. With it, this inbox and a two-step code, the master password can be replaced. Any earlier recovery code no longer works.")
+            .p("Keep the code away from your Emergency Kit.")
+            .alert("Sign in, remove the recovery code in Settings, and contact support."),
     );
     Ok(StatusCode::NO_CONTENT)
 }
@@ -498,8 +487,9 @@ pub async fn delete_recovery_code(State(st): State<AppState>, user: AuthUser, me
         mail::send_to_user(
             &st,
             &user.email,
-            "The recovery code was removed from your Arevei Vault account",
-            &["The recovery code for your account was removed from a signed-in device. A forgotten master password can no longer be replaced until you create a new code."],
+            mail::Msg::new("The recovery code was removed from your Arevei Vault account", "Your recovery code was removed")
+                .p("The recovery code for your account was removed from a signed-in device. A forgotten master password can no longer be replaced until you create a new code.")
+                .alert("Sign in, create a new recovery code, and contact support."),
         );
     }
     Ok(StatusCode::NO_CONTENT)
@@ -538,15 +528,13 @@ pub async fn recovery_request(State(st): State<AppState>, meta: ReqMeta, Body(r)
         mail::send_to_user(
             &st,
             &email,
-            "Recover your Arevei Vault account",
-            &[
-                "Someone asked to recover your Arevei Vault account because the master password was forgotten.",
-                "",
-                "To continue, open this link within 1 hour. You will need your recovery code and a two-step code:",
-                &link(&st, "recover", &token),
-                "",
-                "If this was not you, ignore this email. Nothing changes without your recovery code.",
-            ],
+            mail::Msg::new("Recover your Arevei Vault account", "Recover your account")
+                .preheader("The link works for 1 hour.")
+                .p("Someone asked to recover your Arevei Vault account because the master password was forgotten.")
+                .p("To continue, open this link within 1 hour. You will need your recovery code and a two-step code:")
+                .button("Recover my account", link(&st, "recover", &token))
+                .small("If this was not you, ignore this email. Nothing changes without your recovery code.")
+                .small(format!("No recovery code? Contact support: {}/support", st.cfg.public_origin)),
         );
     }
     Ok(StatusCode::NO_CONTENT)
@@ -655,12 +643,11 @@ pub async fn recovery_finish(State(st): State<AppState>, meta: ReqMeta, Body(r):
     mail::send_to_user(
         &st,
         &email,
-        "Your Arevei Vault master password was replaced",
-        &[
-            "Your account was recovered with its recovery code. It now has a new master password, every other device was signed out, and the recovery code that was used no longer works.",
-            "",
-            "If this was not you, write to us straight away.",
-        ],
+        mail::Msg::new("Your Arevei Vault master password was replaced", "Your master password was replaced")
+            .preheader("Every other device was signed out.")
+            .p("Your account was recovered with its recovery code. It now has a new master password, every other device was signed out, and the recovery code that was used no longer works.")
+            .p("Create a new recovery code under Settings > Account recovery.")
+            .alert("Contact support straight away."),
     );
     finish_login(&st, user_id, &r.device_name, &meta, false, false, None).await
 }
@@ -741,14 +728,11 @@ pub async fn rekey_finish(State(st): State<AppState>, user: AuthUser, meta: ReqM
         mail::send_to_user(
             &st,
             &user.email,
-            "Your Arevei Vault account no longer needs a Secret Key",
-            &[
-                "Arevei Vault no longer uses a Secret Key. Your account was just updated: from now on you sign in with your email, your master password and your two-step code.",
-                "",
-                "Nothing else changed. Your items, your backup codes and your recovery code are the same, and the Secret Key on an old Emergency Kit can be ignored.",
-                "",
-                "If you did not just sign in, write to us straight away.",
-            ],
+            mail::Msg::new("Your Arevei Vault account no longer needs a Secret Key", "You no longer need a Secret Key")
+                .preheader("Sign in with your email, master password and two-step code.")
+                .p("Arevei Vault no longer uses a Secret Key. Your account was just updated: from now on you sign in with your email, your master password and your two-step code.")
+                .p("Nothing else changed. Your items, your backup codes and your recovery code are the same, and the Secret Key on an old Emergency Kit can be ignored.")
+                .alert("If you did not just sign in, contact support straight away."),
         );
     }
     Ok(StatusCode::NO_CONTENT)
@@ -778,13 +762,12 @@ pub async fn maintain(st: &AppState) -> ApiResult<()> {
         mail::send_to_user(
             st,
             &email,
-            "Two-step verification will be reset tomorrow",
-            &[
-                &format!("Reminder: two-step verification on your Arevei Vault account will be reset on {}.", when(effective_at)),
-                "",
-                "If you did not ask for this, cancel it now with this link, or by signing in with your authenticator app:",
-                &link(st, "mfa-reset-cancel", &cancel_token(st, user_id, requested_at)),
-            ],
+            mail::Msg::new("Two-step verification will be reset tomorrow", "Two-step verification will be reset tomorrow")
+                .preheader(format!("The reset takes effect on {}.", when(effective_at)))
+                .p("Reminder: two-step verification on your Arevei Vault account is about to be reset.")
+                .facts([("Takes effect", when(effective_at))])
+                .p("If you did not ask for this, cancel it now with this link, or by signing in with your authenticator app:")
+                .button("Cancel the reset", link(st, "mfa-reset-cancel", &cancel_token(st, user_id, requested_at))),
         );
     }
     Ok(())

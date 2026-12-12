@@ -5,6 +5,7 @@ import { api, engine, errorMessage, logout, useApp } from "../lib/app";
 import { settings } from "../lib/settings";
 import { toast } from "../lib/toast";
 import { AccountRecoverySection } from "./AccountRecovery";
+import { ContactPhoneSection, DeleteAccountSection } from "./AccountSettings";
 
 export function SettingsScreen() {
   const s = useSyncExternalStore(settings.subscribe, settings.get);
@@ -75,6 +76,8 @@ export function SettingsScreen() {
 
       <AccountRecoverySection />
 
+      <ContactPhoneSection />
+
       <section className="av-card">
         <h3 className="border-b border-line px-4 py-3 text-[14px] font-semibold">Appearance</h3>
         <Row label="Theme">
@@ -124,6 +127,8 @@ export function SettingsScreen() {
       <Button onClick={() => void logout()} data-testid="logout">
         <LogOut aria-hidden /> Sign out of {session?.email}
       </Button>
+
+      <DeleteAccountSection />
 
     </div>
   );

@@ -364,11 +364,14 @@ a {
 .hint {
   font-size: 11px;
 }
-.server-line {
+.server-line,
+.help-line {
   margin: 0;
   font-size: 12px;
 }
 .server-line .link,
+.help-line .link,
+p.muted .link,
 .server-box .link {
   height: auto;
   font-size: 12px;

@@ -67,6 +67,8 @@ See architecture §9. Emailed links open `PUBLIC_ORIGIN/signin#<action>=<token>`
 | `DELETE /account/mfa/reset` | — | `204`. Cancels a waiting reset. |
 | `PUT /account/recovery-code` | `{proof, auth, wrapped_ask}` | `204`. `auth` is 32 bytes derived from the code (the server stores its SHA-256); `wrapped_ask` is the ASK under the code's wrapping key. Replaces an earlier code. |
 | `DELETE /account/recovery-code` | — | `204` |
+| `PUT /account/phone` | `{phone}` | `{phone}`: the primary phone number, `+` and digits (empty removes it). Support uses it to confirm who someone is. |
+| `POST /account/delete` | `{proof, confirm_email}` | `204`. Deletes the account for good. Alone in its organization: everything in it goes. In a team: the Personal Vault goes and projects stay; the last owner of a team with other members gets `409`. Every secret held for the account is erased and the address is freed; a confirmation is emailed. |
 
 Each of these changes is written to the audit log and emailed to the account holder.
 
@@ -75,6 +77,8 @@ Each of these changes is written to the audit log and emailed to the account hol
 | Method & path | Body | Response |
 |---|---|---|
 | `POST /contact/self-host` | HTML form (`application/x-www-form-urlencoded`): `name`, `email`, `company?`, `team_size?` (`1 \| 2-10 \| 11-50 \| 51+`), `hosting?` (`own \| arevei \| unsure`), `message?`, `website` (honeypot, must be empty) | `303` to `LANDING_URL/thanks.html`, or to `LANDING_URL/request-failed.html` when the input is invalid or rate-limited |
+
+| `POST /contact/support` | HTML form: `topic` (`forgot-password \| lost-2fa \| locked-out \| extension \| delete-account \| billing \| other`), `name`, `email`, `phone?`, `message`, `website` (honeypot) | `303` to `LANDING_URL/support-thanks.html`, or `request-failed.html`. Stored in `support_requests` and emailed to `CONTACT_NOTIFY_TO` with Reply-To set to the person; an account holder also gets an acknowledgement. |
 
 This is the landing page's "talk to us about self-hosting" form. It's the one state-changing route that doesn't need `X-Arevei-Request`, because a plain HTML form can't send it. It reads no cookie or session and only adds a row to `selfhost_requests`. If SMTP is configured, the request is also emailed to `CONTACT_NOTIFY_TO` / `CONTACT_NOTIFY_CC`. Limits: 10 per minute per IP, 16 KB body.
 

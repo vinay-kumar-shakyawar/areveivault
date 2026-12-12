@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { Avatar, Badge, Button, Field, Input, IconButton, Modal, Select, Status } from "@arevei/ui";
 import { rotateVault } from "../lib/admin";
 import { api, engine, errorMessage, refresh, shareProject, unshareProject, useApp } from "../lib/app";
+import { ShareNoteField } from "./ItemDetail";
 import { toast } from "../lib/toast";
 
 interface TeamMember {
@@ -26,6 +27,7 @@ export function ProjectShareDialog({ vaultId, name, open, onClose }: { vaultId: 
   const [inside, setInside] = useState<{ user_id: string; role: string; copy_only: boolean }[]>([]);
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<"viewer" | "editor">("viewer");
+  const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -69,7 +71,7 @@ export function ProjectShareDialog({ vaultId, name, open, onClose }: { vaultId: 
           joined++;
         } else {
           // Anyone else, another company included: they get the items and stay outside the team.
-          await shareProject(vaultId, to, role);
+          await shareProject(vaultId, to, role, note);
         }
       }
       if (joined) {
@@ -77,6 +79,7 @@ export function ProjectShareDialog({ vaultId, name, open, onClose }: { vaultId: 
         await refresh();
       }
       setEmail("");
+      setNote("");
       const outsiders = list.length - joined;
       return outsiders ? `Shared with ${list.length === 1 ? list[0] : `${list.length} people`}. People outside your team were sent an email.` : `${list.length === 1 ? list[0] : `${list.length} people`} can now open this project from their sidebar.`;
     });
@@ -122,6 +125,7 @@ export function ProjectShareDialog({ vaultId, name, open, onClose }: { vaultId: 
               Share
             </Button>
           </div>
+          <ShareNoteField id="project-share-note" value={note} onChange={setNote} title={name} />
           <ul className="list-disc space-y-1 pl-5 text-[12px] text-muted">
             <li>Everything in this project is shared, and whatever is added to it later. Nothing else of yours is.</li>
             <li>

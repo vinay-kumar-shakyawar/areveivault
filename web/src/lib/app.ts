@@ -395,6 +395,29 @@ export async function logout(): Promise<void> {
   location.replace("/");
 }
 
+/**
+ * Delete the account for good. The master password is proven to the server again (a stolen
+ * session alone can't do this), then everything on this device is cleared as on sign-out.
+ */
+export async function deleteAccount(password: string, confirmEmail: string): Promise<void> {
+  const proof = await passwordProof(password).catch((e) => {
+    throw e instanceof ApiError && e.status === 401 ? new Error("Incorrect master password.") : e;
+  });
+  await api.deleteAccount({ proof, confirm_email: confirmEmail.trim().toLowerCase() });
+  await accountStore.clear();
+  await secretKeyStore.clear();
+  transport?.terminate();
+  transport = null;
+  location.replace("/welcome");
+}
+
+/** Save the primary phone number support uses to confirm who you are. */
+export async function savePhone(phone: string): Promise<string | null> {
+  const r = await api.putPhone(phone);
+  void refreshSecurity();
+  return r.phone;
+}
+
 // ---------------- prefs (ASK-encrypted on server) ----------------
 async function loadPrefs(): Promise<void> {
   try {
@@ -479,10 +502,10 @@ export async function purgeItem(id: string): Promise<void> {
  * Share one item with someone by email. They get an email saying who shared it; the item's
  * key reaches them here if they already have a verified account, or once they accept the link.
  */
-export async function shareItem(itemId: string, email: string, role: "viewer" | "editor"): Promise<void> {
+export async function shareItem(itemId: string, email: string, role: "viewer" | "editor", note?: string): Promise<void> {
   const prep = await engine.call<{ item: any | null }>("share_item_prepare", { item_id: itemId });
   if (prep.item) await sync.applyItemRows([await api.putItem(prep.item)]);
-  await api.createShare(itemId, email.trim().toLowerCase(), role);
+  await api.createShare(itemId, email.trim().toLowerCase(), role, note);
   await sync.sync(); // hands over the key when the recipient can already receive it
 }
 
@@ -534,8 +557,8 @@ export function shareSuggestions(): string[] {
 }
 
 /** Share a whole project by email: every item in it, and those added later. */
-export async function shareProject(vaultId: string, email: string, role: "viewer" | "editor"): Promise<void> {
-  await api.createVaultShare(vaultId, email.trim().toLowerCase(), role);
+export async function shareProject(vaultId: string, email: string, role: "viewer" | "editor", note?: string): Promise<void> {
+  await api.createVaultShare(vaultId, email.trim().toLowerCase(), role, note);
   await sync.sync(); // the items get their keys in `completeShares`
 }
 

@@ -145,6 +145,27 @@ pub struct RegisterFinishReq {
     keyset: EncryptedKeyset,
     #[serde(default)]
     org_bootstrap: Option<OrgBootstrap>,
+    /// The account holder's primary phone number, for support to confirm who they are when
+    /// they are locked out. Optional for older clients.
+    #[serde(default)]
+    phone: Option<String>,
+}
+
+/// A phone number as people type it: digits with an optional leading `+`, and spaces,
+/// dashes, dots or brackets between them. Stored as `+` and digits only.
+pub fn normalize_phone(raw: &str) -> ApiResult<Option<String>> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    if raw.chars().count() > 32 || !raw.chars().all(|c| c.is_ascii_digit() || " +-.()".contains(c)) || raw[1..].contains('+') {
+        return Err(AppError::bad_request("Enter the phone number with its country code, like +91 98765 43210."));
+    }
+    let digits: String = raw.chars().filter(char::is_ascii_digit).collect();
+    if !(7..=15).contains(&digits.len()) {
+        return Err(AppError::bad_request("Enter the phone number with its country code, like +91 98765 43210."));
+    }
+    Ok(Some(if raw.starts_with('+') { format!("+{digits}") } else { digits }))
 }
 
 pub async fn register_finish(State(st): State<AppState>, Body(r): Body<RegisterFinishReq>) -> ApiResult<Json<Value>> {
@@ -162,6 +183,7 @@ pub async fn register_finish(State(st): State<AppState>, Body(r): Body<RegisterF
     }
     r.keyset.kdf.validate()?;
     r.keyset.salt_bytes()?;
+    let phone = normalize_phone(r.phone.as_deref().unwrap_or_default())?;
 
     let upload = RegistrationUpload::<Suite>::deserialize(&unb64(&r.registration_upload)?)
         .map_err(|_| AppError::bad_request("invalid registration upload"))?;
@@ -215,6 +237,7 @@ pub async fn register_finish(State(st): State<AppState>, Body(r): Body<RegisterF
         "org_bootstrap": bootstrap,
         "totp_enc": b64(&secret_enc),
         "backup_hashes": backup_hashes,
+        "phone": phone,
     });
     let pending_token = tokens::create(&st, "pending", &pending, PENDING_TTL).await?;
     Ok(Json(json!({
@@ -279,11 +302,12 @@ pub async fn confirm_totp(State(st): State<AppState>, meta: ReqMeta, Body(r): Bo
         (org_id, p["role"].as_str().unwrap_or("member").to_string(), "pending_approval", None)
     };
 
-    sqlx::query("INSERT INTO users (id, org_id, email, status, created_at) VALUES ($1,$2,$3,'active',$4)")
+    sqlx::query("INSERT INTO users (id, org_id, email, status, created_at, phone) VALUES ($1,$2,$3,'active',$4,$5)")
         .bind(user_id)
         .bind(org_id)
         .bind(&email)
         .bind(now)
+        .bind(p["phone"].as_str())
         .execute(&mut *tx)
         .await?;
     // Items shared with this address before it had an account are waiting for it.
@@ -353,37 +377,35 @@ pub async fn confirm_totp(State(st): State<AppState>, meta: ReqMeta, Body(r): Bo
     // Whoever shared something with this address can hand over its key now.
     super::nudge_orgs(&st, &sharers).await?;
     st.publish(org_id, rev);
-    signup_emails(&st, &email, mode);
+    signup_emails(&st, &email, mode, p["phone"].as_str());
 
     finish_login(&st, user_id, &r.device_name, &meta, false, false, None).await
 }
 
 /// A welcome email to the new account holder, and a note to staff (`SIGNUP_NOTIFY_TO`/`_CC`).
 /// Both are sent in the background: a mail failure never fails the signup.
-fn signup_emails(st: &AppState, email: &str, mode: &str) {
+fn signup_emails(st: &AppState, email: &str, mode: &str, phone: Option<&str>) {
     let origin = &st.cfg.public_origin;
     mail::send_to_user(
         st,
         email,
-        "Welcome to Arevei Vault",
-        &[
-            "Welcome to Arevei Vault. Your account is ready.",
-            "",
-            "Three things keep your vault safe, and only you have them:",
-            "- your master password, which we never see and cannot reset,",
-            "- your Emergency Kit with the backup codes: print it or store it offline,",
-            "- the authenticator app you set up for two-step verification.",
-            "",
-            "Good next steps:",
-            "- Create a recovery code under Settings > Account recovery, so a forgotten master password can be replaced. Keep it apart from the Emergency Kit.",
-            "- Import your passwords from your browser or another password manager.",
-            "- Install the browser extension to fill and save logins.",
-            "",
-            &format!("Sign in: {origin}/signin"),
-            &format!("Help Center: {origin}/help"),
-            "",
-            "We will never ask for your master password, by email or any other way.",
-        ],
+        mail::Msg::new("Welcome to Arevei Vault", "Your vault is ready")
+            .preheader("Three things keep your vault safe, and only you have them.")
+            .p("Welcome to Arevei Vault. Your account is set up and your vault is encrypted on your device before anything reaches our servers.")
+            .p("Three things keep your vault safe, and only you have them:")
+            .list([
+                "Your master password. We never see it and cannot reset it.",
+                "Your Emergency Kit with the backup codes. Print it or keep it offline.",
+                "The authenticator app you set up for two-step verification.",
+            ])
+            .button("Open your vault", format!("{origin}/signin"))
+            .p("Good next steps:")
+            .list([
+                "Create a recovery code under Settings > Account recovery, so a forgotten master password can be replaced. Keep it apart from the Emergency Kit.",
+                "Import your passwords from your browser or another password manager.",
+                "Install the browser extension to fill and save logins.",
+            ])
+            .small(format!("New here? The Help Center walks you through each step: {origin}/help")),
     );
     let kind = match mode {
         "invite" => "Joined an existing organization by invitation (awaiting approval by its administrator)",
@@ -393,8 +415,10 @@ fn signup_emails(st: &AppState, email: &str, mode: &str) {
         st,
         &st.cfg.signup_notify_to,
         &st.cfg.signup_notify_cc,
-        &format!("New Arevei Vault sign-up: {email}"),
-        &["A new account was created on Arevei Vault.", "", &format!("Email:  {email}"), &format!("Type:   {kind}")],
+        None,
+        mail::Msg::new(format!("New Arevei Vault sign-up: {email}"), "New account created")
+            .p("A new account was created on Arevei Vault.")
+            .facts([("Email", email), ("Phone", phone.unwrap_or("-")), ("Type", kind)]),
     );
 }
 
@@ -513,14 +537,12 @@ pub async fn mfa_verify(State(st): State<AppState>, meta: ReqMeta, Body(r): Body
             mail::send_to_user(
                 &st,
                 &email,
-                "A backup code was used to sign in to Arevei Vault",
-                &[
-                    &format!("A backup code was just used to sign in to your vault from \"{device}\"."),
-                    &format!("Backup codes left: {left}."),
-                    "",
-                    "If you no longer have your authenticator app, open Settings in the vault and set up a new one.",
-                    "If this was not you, someone knows your master password. Sign in and create new backup codes, then write to us.",
-                ],
+                mail::Msg::new("A backup code was used to sign in to Arevei Vault", "A backup code was used to sign in")
+                    .preheader(format!("Backup codes left: {left}."))
+                    .p("A backup code was just used instead of your authenticator app to sign in to your vault.")
+                    .facts([("Device", device.clone()), ("Backup codes left", left.to_string())])
+                    .p("If you no longer have your authenticator app, open Settings in the vault and set up a new one.")
+                    .alert("Someone knows your master password. Sign in, create new backup codes, then contact support."),
             );
         }
     }

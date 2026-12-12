@@ -122,7 +122,7 @@ export interface ItemDetail {
   updated_by: string | null;
   deleted_at: number | null;
   /** Set when someone else shared this item with me. */
-  shared_in: { share_id: string; role: "viewer" | "editor"; shared_by: string; shared_at: number } | null;
+  shared_in: { share_id: string; role: "viewer" | "editor"; shared_by: string; shared_at: number; note?: string | null } | null;
   /** Who this item is shared with (empty for an item shared with me). */
   shares: {
     id: string;
@@ -134,6 +134,8 @@ export interface ItemDetail {
     created_at: number;
     key_version: number;
     public_keys: { x25519: string; ed25519: string } | null;
+    /** The note sent with the share, if any. */
+    note?: string | null;
   }[];
   /** Whether I may share it and manage who has access. */
   can_share: boolean;

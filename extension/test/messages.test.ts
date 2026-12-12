@@ -9,6 +9,12 @@ describe("content messages", () => {
     expect(validateContentMessage({ type: "cs:open-menu", field: "password", formKind: "login" })).not.toBeNull();
     expect(validateContentMessage({ type: "cs:capture", username: "me", password: "pw", formKind: "signup" })).not.toBeNull();
   });
+  it("accepts the auto-suggest flag on open-menu only, as a boolean", () => {
+    expect(validateContentMessage({ type: "cs:open-menu", field: "username", formKind: "login", auto: true })).not.toBeNull();
+    expect(validateContentMessage({ type: "cs:open-menu", field: "username", formKind: "login", auto: "yes" })).toBeNull();
+    expect(validateContentMessage({ type: "cs:open-menu", field: "username", formKind: "login", auto: true, url: "https://x" })).toBeNull();
+    expect(validateContentMessage({ type: "cs:shortcut-fill", field: "username", formKind: "login", auto: true })).toBeNull();
+  });
   it("rejects content scripts trying to claim a URL/origin/frame", () => {
     expect(validateContentMessage({ type: "cs:open-menu", field: "password", formKind: "login", url: "https://bank.com" })).toBeNull();
     expect(validateContentMessage({ type: "cs:hello", frameId: 0 })).toBeNull();

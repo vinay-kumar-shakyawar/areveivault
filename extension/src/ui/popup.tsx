@@ -9,10 +9,12 @@ interface State {
   unlocked: boolean;
   email: string | null;
   hasSecretKey: boolean;
+  /** An account from before Secret Keys were retired, whose key this device doesn't hold. */
+  needsSecretKey: boolean;
   mfaPending: boolean;
   vaultOrigin: string;
   defaultOrigin: string;
-  /** Set when the server ended the session: the Secret Key is still on this device. */
+  /** Set when the server ended the session: the email is filled in for signing back in. */
   rememberedEmail: string | null;
   settings: { autolockMinutes: number };
 }
@@ -134,15 +136,33 @@ function ServerSetting({ state, onChanged }: { state: State; onChanged: () => vo
   );
 }
 
+/** Opens a page of the vault's website in a new tab (the popup closes on its own). */
+function openSite(state: State, path: string) {
+  void chrome.tabs.create({ url: `${state.vaultOrigin}${path}` });
+  window.close();
+}
+
+/** "Forgot your password or locked out?": the support page on the vault's website. */
+function HelpLink({ state }: { state: State }) {
+  return (
+    <p className="muted help-line">
+      Forgot your password or locked out?{" "}
+      <button type="button" className="link" onClick={() => openSite(state, "/welcome/support.html")}>
+        Get help
+      </button>
+    </p>
+  );
+}
+
 function SignIn({ state, onDone, onServerChanged }: { state: State; onDone: () => void; onServerChanged: () => void }) {
   const mfaPending = state.mfaPending;
   const [step, setStep] = useState<"creds" | "mfa">(mfaPending ? "mfa" : "creds");
   const [email, setEmail] = useState(state.rememberedEmail ?? "");
   const [password, setPassword] = useState("");
   const [secretKey, setSecretKey] = useState("");
+  // Asked for only when the server says this is an account from before Secret Keys were retired.
+  const [askKey, setAskKey] = useState(false);
   const [code, setCode] = useState("");
-  // Signing back in on a device that still holds the Secret Key: don't ask for it again.
-  const hasKey = !!state.rememberedEmail && email.trim().toLowerCase() === state.rememberedEmail;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -150,8 +170,12 @@ function SignIn({ state, onDone, onServerChanged }: { state: State; onDone: () =
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const r = step === "creds" ? await rpc("signin", { email, password, secretKey: hasKey ? "" : secretKey }) : await rpc("mfa", { code });
+    const r = step === "creds" ? await rpc("signin", { email, password, secretKey: askKey ? secretKey : "" }) : await rpc("mfa", { code });
     setBusy(false);
+    if (r?.needSecretKey) {
+      setAskKey(true);
+      return setError(r.error ?? "Enter your Secret Key.");
+    }
     setPassword("");
     if (r?.error) return setError(r.error);
     if (step === "creds") setStep("mfa");
@@ -160,31 +184,30 @@ function SignIn({ state, onDone, onServerChanged }: { state: State; onDone: () =
 
   return (
     <form className="pad stack" onSubmit={submit}>
-      <h1>{step === "creds" ? "Sign in" : "Two-factor code"}</h1>
+      <h1>{step === "creds" ? "Sign in" : "Two-step verification"}</h1>
       {step === "creds" ? (
         <>
           <label>
             Email
-            <input className="input" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
+            <input className="input" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} autoFocus={!email} />
           </label>
           <label>
             Master password
-            <input className="input" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+            <input className="input" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} autoFocus={!!email} />
           </label>
-          {hasKey ? (
-            <p className="muted hint">Your session on this browser ended. Your Secret Key is still saved here.</p>
-          ) : (
+          {askKey && (
             <label>
               Secret Key
-              <input className="input mono" placeholder="AV1-XXXXXX-…" required value={secretKey} onChange={(e) => setSecretKey(e.target.value)} spellCheck={false} />
-              <span className="hint">From your Emergency Kit. Asked once per browser.</span>
+              <input className="input mono" placeholder="AV1-XXXXXX-…" required value={secretKey} onChange={(e) => setSecretKey(e.target.value)} spellCheck={false} autoFocus />
+              <span className="hint">From your Emergency Kit. Needed this one time only.</span>
             </label>
           )}
         </>
       ) : (
         <label>
-          6-digit code from your authenticator, or a backup code
-          <input className="input mono" autoComplete="one-time-code" required value={code} onChange={(e) => setCode(e.target.value)} autoFocus />
+          6-digit code or a backup code
+          <input className="input mono" autoComplete="one-time-code" inputMode="text" required value={code} onChange={(e) => setCode(e.target.value)} autoFocus />
+          <span className="hint">From your authenticator app. Lost it? Use one of the backup codes from your Emergency Kit.</span>
         </label>
       )}
       {error && (
@@ -199,14 +222,16 @@ function SignIn({ state, onDone, onServerChanged }: { state: State; onDone: () =
         <>
           <p className="muted">
             New to Arevei Vault?{" "}
-            <a href={state.vaultOrigin} target="_blank" rel="noreferrer">
-              Create your account
-            </a>{" "}
-            in the web vault first, then sign in here.
+            <button type="button" className="link" onClick={() => openSite(state, "/signin")}>
+              Create an account
+            </button>{" "}
+            in the web vault, then sign in here.
           </p>
+          <HelpLink state={state} />
           <ServerSetting state={state} onChanged={onServerChanged} />
         </>
       )}
+      {step === "mfa" && <HelpLink state={state} />}
     </form>
   );
 }
@@ -214,13 +239,19 @@ function SignIn({ state, onDone, onServerChanged }: { state: State; onDone: () =
 function Unlock({ state, onDone }: { state: State; onDone: () => void }) {
   const [password, setPassword] = useState("");
   const [secretKey, setSecretKey] = useState("");
+  const [askKey, setAskKey] = useState(state.needsSecretKey);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    const r = await rpc("unlock", { password, secretKey: state.hasSecretKey ? undefined : secretKey });
+    setError(null);
+    const r = await rpc("unlock", { password, secretKey: askKey ? secretKey : undefined });
     setBusy(false);
+    if (r?.needSecretKey) {
+      setAskKey(true);
+      return setError(r.error ?? "Enter your Secret Key.");
+    }
     setPassword("");
     if (r?.error) return setError(r.error);
     // Opened from an inline menu / save prompt: that frame continues on its own.
@@ -238,10 +269,11 @@ function Unlock({ state, onDone }: { state: State; onDone: () => void }) {
         Master password
         <input className="input" type="password" autoComplete="current-password" autoFocus required value={password} onChange={(e) => setPassword(e.target.value)} />
       </label>
-      {!state.hasSecretKey && (
+      {askKey && (
         <label>
           Secret Key
-          <input className="input mono" required value={secretKey} onChange={(e) => setSecretKey(e.target.value)} spellCheck={false} />
+          <input className="input mono" placeholder="AV1-XXXXXX-…" required value={secretKey} onChange={(e) => setSecretKey(e.target.value)} spellCheck={false} />
+          <span className="hint">From your Emergency Kit. Needed this one time only.</span>
         </label>
       )}
       {error && (
@@ -252,6 +284,7 @@ function Unlock({ state, onDone }: { state: State; onDone: () => void }) {
       <button className="primary" disabled={busy}>
         {busy ? "Unlocking…" : "Unlock"}
       </button>
+      <HelpLink state={state} />
     </form>
   );
 }

@@ -63,23 +63,24 @@ pub async fn create_invite(State(st): State<AppState>, user: AuthUser, meta: Req
     tx.commit().await?;
     st.notifier.notify(&email, Notice::Invited, &format!("invited to Arevei Vault by {}", user.email));
     let link = format!("{}/signup?invite={token}", st.cfg.public_origin);
-    let how = if exists.is_some() {
-        "You already have an Arevei Vault account with this email address: open the link, sign in, and choose to join. Your own items come with you and stay private to you."
+    let (how, label) = if exists.is_some() {
+        (
+            "You already have an Arevei Vault account with this email address: open the link, sign in, and choose to join. Your own items come with you and stay private to you.",
+            "Sign in and join the team",
+        )
     } else {
-        "Open the link and create your account with this email address."
+        ("Open the link and create your account with this email address.", "Accept the invitation")
     };
     mail::send_to_user(
         &st,
         &email,
-        &format!("{} invited you to their team on Arevei Vault", user.email),
-        &[
-            &format!("{} invited you to join their team on Arevei Vault, to share passwords for the projects you work on together.", user.email),
-            "",
-            how,
-            &link,
-            "",
-            "The invitation works once, for 7 days. An administrator of the team confirms your account after you join.",
-        ],
+        mail::Msg::new(format!("{} invited you to their team on Arevei Vault", user.email), "You're invited to a team")
+            .preheader(format!("{} wants to share passwords with you on Arevei Vault.", user.email))
+            .p(format!("{} invited you to join their team on Arevei Vault, to share passwords for the projects you work on together.", user.email))
+            .facts([("Invited by", user.email.as_str()), ("Role", if r.role == "admin" { "Administrator" } else { "Member" })])
+            .p(how)
+            .button(label, &link)
+            .small("The invitation works once, for 7 days. An administrator of the team confirms your account after you join. If you don't know the sender, ignore this email."),
     );
     Ok(Json(json!({ "id": id, "invite_token": token, "expires_at": now + INVITE_TTL, "has_account": exists.is_some() })))
 }

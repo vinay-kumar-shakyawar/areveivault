@@ -396,3 +396,18 @@ a { color: inherit; }
 .docs-pager .docs-next { text-align: right; }
 .nav .docs-home + .btn { margin-left: auto; }
 .nav .brand + .btn { margin-left: auto; }
+
+/* ---------- support page (support.html) ---------- */
+.support { padding: 56px 0 72px; }
+.support-grid { display: grid; gap: 40px; align-items: start; }
+@media (min-width: 900px) { .support-grid { grid-template-columns: 1.1fr 1fr; gap: 56px; } }
+.support-brand { display: inline-flex; align-items: center; gap: 10px; color: var(--text); font-weight: 600; text-decoration: none; }
+.support-intro h1 { margin: 28px 0 12px; font-size: clamp(2rem, 4vw, 2.75rem); letter-spacing: -0.02em; }
+.support-intro h2 { margin: 32px 0 10px; font-size: 1.125rem; }
+.support-intro p { color: var(--text-muted); line-height: 1.6; }
+.support-intro a:not(.support-brand) { color: var(--text); }
+.support-tips { display: grid; gap: 10px; margin: 0; padding-left: 1.2em; color: var(--text-muted); line-height: 1.55; }
+.support-tips strong { color: var(--text); }
+.support-warn { padding: 14px 16px; border: 1px solid var(--border); border-left: 3px solid var(--silver); border-radius: var(--radius); background: var(--surface); }
+.support-warn strong { color: var(--text); }
+.support .form-note { margin: 0; font-size: 13px; color: var(--text-muted); }

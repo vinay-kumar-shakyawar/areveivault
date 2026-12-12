@@ -12,7 +12,7 @@ const ICON_SIZE = 20;
 const icons = new Map<HTMLInputElement, HTMLDivElement>();
 let groups: FieldGroup[] = [];
 let activeField: HTMLInputElement | null = null;
-let menu: { host: HTMLDivElement; token: string; field: HTMLInputElement; timer: number } | null = null;
+let menu: { host: HTMLDivElement; token: string; field: HTMLInputElement; timer: number; auto: boolean } | null = null;
 let prompt: HTMLDivElement | null = null;
 let lastCreds: { username: string; password: string; field: HTMLInputElement; ts: number; group: FieldGroup } | null = null;
 let lastUsername = "";
@@ -29,7 +29,14 @@ function fieldKindOf(el: HTMLInputElement): FieldKind {
 
 // ------------------------------------------------------------------ inline icon
 
-const ICON_SVG = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><circle cx="12" cy="11" r="2"/><path d="M12 13v3"/></svg>`;
+const ICON_SVG = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><circle cx="12" cy="11" r="2"/><path d="M12 13v3"/></svg>`;
+
+/** Inside the field's right edge, or (when that spot is taken) a small badge on its top-right corner. */
+type Spot = "inside" | "corner";
+const CORNER_SIZE = 16;
+const iconButtons = new WeakMap<HTMLDivElement, HTMLButtonElement>();
+/** Placement per field, kept while the field's size stays the same (scrolling only moves it). */
+let spots = new WeakMap<HTMLInputElement, { spot: Spot; w: number; h: number }>();
 
 function makeHost(): HTMLDivElement {
   const host = document.createElement("div");
@@ -43,9 +50,11 @@ function attachIcon(field: HTMLInputElement) {
   host.setAttribute("data-arevei-icon", "");
   const root = host.attachShadow({ mode: "closed" });
   root.innerHTML = `<style>
-    button{all:initial;box-sizing:border-box;position:absolute;width:${ICON_SIZE}px;height:${ICON_SIZE}px;display:flex;align-items:center;justify-content:center;
-      border-radius:6px;cursor:pointer;color:#a3a3a3;background:#141414;border:1px solid #2a2a2a;}
-    button:hover{color:#c0c0c0;border-color:#6b6b6b}
+    button{all:initial;box-sizing:border-box;position:absolute;left:0;top:0;width:${ICON_SIZE}px;height:${ICON_SIZE}px;display:flex;align-items:center;justify-content:center;
+      border-radius:6px;cursor:pointer;color:#c0c0c0;background:#0a0a0a;border:1px solid #3a3a3a;box-shadow:0 1px 3px rgb(0 0 0 / .35);}
+    button.corner{border-radius:5px}
+    button.corner svg{width:10px;height:10px}
+    button:hover{color:#f5f5f5;border-color:#6b6b6b}
     button:focus-visible{outline:2px solid #c0c0c0;outline-offset:1px}
   </style><button type="button" title="Arevei Vault" aria-label="Open Arevei Vault autofill">${ICON_SVG}</button>`;
   const btn = root.querySelector("button")!;
@@ -59,7 +68,36 @@ function attachIcon(field: HTMLInputElement) {
   });
   (document.body ?? document.documentElement).appendChild(host);
   icons.set(field, host);
+  iconButtons.set(host, btn);
   positionIcon(field, host);
+}
+
+const isOurs = (el: Element) => el.hasAttribute("data-arevei-icon") || el.hasAttribute("data-arevei-menu") || el.hasAttribute("data-arevei-prompt");
+
+/**
+ * Whether the icon's usual spot inside the field is free. Taken when the page reserves room at
+ * the right (a show-password eye, a clear button, another extension's icon) or when something
+ * other than the field is drawn there.
+ */
+function insideSpotFree(field: HTMLInputElement, r: DOMRect): boolean {
+  const padRight = parseFloat(getComputedStyle(field).paddingRight || "0");
+  if (padRight >= 28) return false;
+  if (r.width < ICON_SIZE * 4) return false;
+  const y = r.top + r.height / 2;
+  for (const x of [r.right - 6 - ICON_SIZE / 2, r.right - 4, r.right - 6 - ICON_SIZE - 4]) {
+    if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) continue;
+    const top = document.elementsFromPoint(x, y).find((el) => !isOurs(el));
+    if (top && top !== field && !top.contains(field)) return false;
+  }
+  return true;
+}
+
+function spotFor(field: HTMLInputElement, r: DOMRect): Spot {
+  const cached = spots.get(field);
+  if (cached && cached.w === Math.round(r.width) && cached.h === Math.round(r.height)) return cached.spot;
+  const spot: Spot = insideSpotFree(field, r) ? "inside" : "corner";
+  spots.set(field, { spot, w: Math.round(r.width), h: Math.round(r.height) });
+  return spot;
 }
 
 function positionIcon(field: HTMLInputElement, host: HTMLDivElement) {
@@ -68,9 +106,21 @@ function positionIcon(field: HTMLInputElement, host: HTMLDivElement) {
     return;
   }
   const r = field.getBoundingClientRect();
+  // Measure before showing, so our own icon is never mistaken for something of the page's.
+  const spot = spotFor(field, r);
+  const btn = iconButtons.get(host);
   host.style.display = "block";
-  host.style.left = `${r.right + window.scrollX - ICON_SIZE - 6}px`;
-  host.style.top = `${r.top + window.scrollY + (r.height - ICON_SIZE) / 2}px`;
+  if (spot === "inside") {
+    btn?.classList.remove("corner");
+    if (btn) btn.style.width = btn.style.height = `${ICON_SIZE}px`;
+    host.style.left = `${r.right + window.scrollX - ICON_SIZE - 6}px`;
+    host.style.top = `${r.top + window.scrollY + (r.height - ICON_SIZE) / 2}px`;
+  } else {
+    btn?.classList.add("corner");
+    if (btn) btn.style.width = btn.style.height = `${CORNER_SIZE}px`;
+    host.style.left = `${r.right + window.scrollX - 10}px`;
+    host.style.top = `${r.top + window.scrollY - 6}px`;
+  }
 }
 
 let rafPending = false;
@@ -102,7 +152,10 @@ function scan() {
       if (!(f as any).__areveiBound) {
         (f as any).__areveiBound = true;
         f.addEventListener("input", () => onFieldInput(f));
-        f.addEventListener("focus", () => (activeField = f));
+        f.addEventListener("focus", (e) => {
+          activeField = f;
+          if (e.isTrusted) scheduleAutoSuggest(f);
+        });
         f.addEventListener("keydown", (e) => {
           if (e.key === "Enter" && e.isTrusted) captureGroup(groupOf(f));
         });
@@ -112,6 +165,8 @@ function scan() {
 }
 
 function onFieldInput(f: HTMLInputElement) {
+  // Typing instead of picking: the suggestion that opened on focus steps aside.
+  if (menu?.auto && menu.field === f) dismissMenu();
   const g = groupOf(f);
   if (!g) return;
   if (g.username === f) lastUsername = f.value;
@@ -124,6 +179,8 @@ const observer = new MutationObserver(() => {
   clearTimeout(scanTimer);
   scanTimer = window.setTimeout(() => {
     checkSpaSubmit();
+    // Layout may have changed (an eye button appeared, the form re-rendered): measure icon spots again.
+    spots = new WeakMap();
     scan();
     repositionAll();
   }, 250);
@@ -138,12 +195,15 @@ function positionMenu(host: HTMLDivElement, field: HTMLInputElement) {
   host.style.top = `${Math.min(r.bottom + 4, window.innerHeight - 290)}px`;
 }
 
-async function openMenu(field: HTMLInputElement, existingToken?: string) {
+async function openMenu(field: HTMLInputElement, existingToken?: string, auto = false) {
   closeMenu();
   const g = groupOf(field);
   let token = existingToken;
   if (!token) {
-    const r = await send<{ token?: string; error?: string }>({ type: "cs:open-menu", field: fieldKindOf(field), formKind: g?.kind ?? "login" });
+    const req = { type: "cs:open-menu", field: fieldKindOf(field), formKind: g?.kind ?? "login", ...(auto ? { auto: true } : {}) };
+    const r = await send<{ token?: string; error?: string }>(req);
+    // The user moved on while the service worker was deciding.
+    if (auto && document.activeElement !== field) return;
     if (!r?.token) return;
     token = r.token;
   }
@@ -160,7 +220,7 @@ async function openMenu(field: HTMLInputElement, existingToken?: string) {
   positionMenu(host, field);
   activeField = field;
   const timer = window.setInterval(() => reportVisibility(), 250);
-  menu = { host, token, field, timer };
+  menu = { host, token, field, timer, auto };
   reportVisibility();
 }
 
@@ -203,16 +263,45 @@ document.addEventListener(
   (e) => {
     if (menu && e.target !== menu.host && !icons.has(e.target as HTMLInputElement)) {
       const path = e.composedPath();
-      if (!path.includes(menu.host) && ![...icons.values()].some((h) => path.includes(h))) closeMenu();
+      if (!path.includes(menu.host) && ![...icons.values()].some((h) => path.includes(h))) dismissMenu();
     }
   },
   true,
 );
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
-    closeMenu();
+    dismissMenu();
   }
 });
+
+// ------------------------------------------------------------------ suggest on focus
+
+/** Fields whose suggestion the user closed (Escape or a click elsewhere): not offered again on this page. */
+const dismissed = new WeakSet<HTMLInputElement>();
+let autoTimer: number | undefined;
+
+/**
+ * A login or sign-up field got focus: offer the saved logins for this site right away, the way
+ * the browser's own password manager does. The service worker answers only when the vault is
+ * unlocked and has something for this site, so a locked vault or an unknown site stays quiet.
+ */
+function scheduleAutoSuggest(f: HTMLInputElement) {
+  clearTimeout(autoTimer);
+  autoTimer = window.setTimeout(() => {
+    if (menu || dismissed.has(f) || document.activeElement !== f || f.value || !isFillable(f)) return;
+    const g = groupOf(f);
+    if (!g || (g.kind !== "login" && g.kind !== "signup")) return;
+    const kind = classifyInput(f);
+    const ok = g.kind === "login" ? kind === "username" || kind === "password" || kind === "current-password" : kind === "new-password" || kind === "password";
+    if (!ok) return;
+    void openMenu(f, undefined, true);
+  }, 150);
+}
+
+function dismissMenu() {
+  if (menu?.auto) dismissed.add(menu.field);
+  closeMenu();
+}
 
 // ------------------------------------------------------------------ prompt
 
@@ -355,6 +444,12 @@ function boot() {
   observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class", "hidden", "type"] });
   window.addEventListener("scroll", repositionAll, true);
   window.addEventListener("resize", repositionAll);
+  // A login field the page focused on load (autofocus) gets its suggestion too.
+  const focused = document.activeElement;
+  if (focused instanceof HTMLInputElement && icons.has(focused)) {
+    activeField = focused;
+    scheduleAutoSuggest(focused);
+  }
   if (window.top === window) {
     void send<{ prompt?: string }>({ type: "cs:hello" }).then((r) => {
       if (r?.prompt) showPrompt(r.prompt);

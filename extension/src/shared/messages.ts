@@ -10,7 +10,8 @@ export type FormKind = "login" | "signup" | "change" | "otp";
 
 export type ContentMessage =
   | { type: "cs:hello" }
-  | { type: "cs:open-menu"; field: FieldKind; formKind: FormKind }
+  /** `auto`: asked for because a login field got focus, not by a click; shown only when there is something to suggest. */
+  | { type: "cs:open-menu"; field: FieldKind; formKind: FormKind; auto?: boolean }
   | { type: "cs:shortcut-fill"; field: FieldKind; formKind: FormKind }
   | { type: "cs:menu-visibility"; token: string; visible: boolean }
   | { type: "cs:capture"; username: string; password: string; formKind: FormKind }
@@ -56,6 +57,15 @@ export function validateContentMessage(m: unknown): ContentMessage | null {
     case "cs:hello":
       return exactKeys(m, ["type"]) ? (m as ContentMessage) : null;
     case "cs:open-menu":
+      if ("auto" in m) {
+        const { auto, ...rest } = m;
+        return bool(auto) && validateContentMessage(rest) ? (m as ContentMessage) : null;
+      }
+      return exactKeys(m, ["type", "field", "formKind"]) &&
+        FIELD_KINDS.includes(m.field as FieldKind) &&
+        FORM_KINDS.includes(m.formKind as FormKind)
+        ? (m as ContentMessage)
+        : null;
     case "cs:shortcut-fill":
       return exactKeys(m, ["type", "field", "formKind"]) &&
         FIELD_KINDS.includes(m.field as FieldKind) &&

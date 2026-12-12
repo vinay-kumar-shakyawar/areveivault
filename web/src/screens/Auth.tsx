@@ -30,8 +30,23 @@ type LoginView = "creds" | "code" | "lost" | "enroll" | "codes" | "forgot";
 
 const linkClass = "text-[13px] text-muted underline underline-offset-2 hover:text-fg";
 
+/** The public support page (landing/support.html): for anyone who is locked out or stuck. */
+export const SUPPORT_URL = "/support";
+
+function HelpLink({ topic }: { topic?: string }) {
+  return (
+    <p className="text-center text-[12px] text-muted">
+      Still stuck?{" "}
+      <a className="underline underline-offset-2 hover:text-fg" href={topic ? `${SUPPORT_URL}?topic=${topic}` : SUPPORT_URL} target="_blank" rel="noopener" data-testid="login-get-help">
+        Contact support
+      </a>
+    </p>
+  );
+}
+
 function Login({ onSignup }: { onSignup: () => void }) {
-  const [view, setView] = useState<LoginView>("creds");
+  // An email or the support page can link straight to the recovery request with #forgot.
+  const [view, setView] = useState<LoginView>(() => (location.hash === "#forgot" ? "forgot" : "creds"));
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   // Only an account created while a Secret Key was part of signing in is asked for it, once.
@@ -155,6 +170,7 @@ function Login({ onSignup }: { onSignup: () => void }) {
               Forgot master password?
             </button>
           </div>
+          <HelpLink />
         </form>
       )}
 
@@ -225,6 +241,7 @@ function Login({ onSignup }: { onSignup: () => void }) {
               Start over
             </button>
           </div>
+          <HelpLink topic="lost-2fa" />
         </div>
       )}
 
@@ -300,6 +317,7 @@ function Login({ onSignup }: { onSignup: () => void }) {
               Back to sign in
             </button>
           </div>
+          <HelpLink topic="forgot-password" />
         </form>
       )}
     </AuthLayout>
@@ -315,6 +333,7 @@ function Signup({ onLogin }: { onLogin: () => void }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [phone, setPhone] = useState("");
   const [pending, setPending] = useState<SignupPending | null>(null);
   const [kitDownloaded, setKitDownloaded] = useState(false);
   const [code, setCode] = useState("");
@@ -329,9 +348,11 @@ function Signup({ onLogin }: { onLogin: () => void }) {
     setError(null);
     if (!strength || strength.score < 3) return setError("Choose a stronger master password (strength 3 of 4 or better).");
     if (password !== confirm) return setError("Passwords don't match.");
+    const digits = phone.replace(/\D/g, "");
+    if (!phone.trim().startsWith("+") || digits.length < 7 || digits.length > 15) return setError("Enter your phone number with its country code, like +91 98765 43210.");
     setBusy(true);
     try {
-      const p = await signupStart({ email, password, inviteToken: invite, createOrg: !invite });
+      const p = await signupStart({ email, password, inviteToken: invite, createOrg: !invite, phone });
       setPending(p);
       setPassword("");
       setConfirm("");
@@ -396,6 +417,9 @@ function Signup({ onLogin }: { onLogin: () => void }) {
           </div>
           <Field label="Email" htmlFor="su-email">
             <Input id="su-email" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} data-testid="signup-email" />
+          </Field>
+          <Field label="Phone number" htmlFor="su-phone" hint="With country code. If you are ever locked out, our support team calls this number to confirm it's you.">
+            <Input id="su-phone" type="tel" autoComplete="tel" required placeholder="+91 98765 43210" value={phone} onChange={(e) => setPhone(e.target.value)} data-testid="signup-phone" />
           </Field>
           <Field label="Master password" htmlFor="su-pw" hint="Long and memorable beats short and complex. A passphrase of 4+ random words works well.">
             <Input id="su-pw" type="password" autoComplete="new-password" required value={password} onChange={(e) => setPassword(e.target.value)} data-testid="signup-password" />

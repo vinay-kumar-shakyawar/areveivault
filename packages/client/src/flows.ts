@@ -13,6 +13,8 @@ export interface SignupInput {
   inviteToken?: string | null;
   /** Create a new organization (bootstrap / first user). */
   createOrg: boolean;
+  /** Primary phone number with country code (optional). */
+  phone?: string;
 }
 
 export interface SignupPending {
@@ -50,6 +52,7 @@ export async function signup(engine: Engine, api: Api, input: SignupInput): Prom
     registration_upload: fin.upload,
     keyset: account.keyset,
     org_bootstrap: account.org_bootstrap ?? undefined,
+    phone: input.phone?.trim() || undefined,
   });
   return {
     userId,

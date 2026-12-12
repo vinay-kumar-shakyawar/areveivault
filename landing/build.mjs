@@ -86,8 +86,9 @@ const consentBanner = X_PIXEL_ID
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, "fonts"), { recursive: true });
 
-// thanks.html and request-failed.html are where the API sends the visitor after the form post.
-for (const page of ["index.html", "install-extension.html", "thanks.html", "request-failed.html"]) {
+// thanks.html and request-failed.html are where the API sends the visitor after the form post;
+// support-thanks.html after the support form (support.html).
+for (const page of ["index.html", "install-extension.html", "thanks.html", "request-failed.html", "support.html", "support-thanks.html"]) {
   const html = readFileSync(join(here, page), "utf8")
     // Browsers can't install an extension from a page; the button opens the store listing.
     .replace(/<!--ext-->([\s\S]*?)<!--\/ext-->/g, EXTENSION_URL ? "$1" : "")
@@ -152,6 +153,9 @@ writeFileSync(
 copyFileSync(join(here, "styles.css"), join(out, "styles.css"));
 copyFileSync(join(here, "launch-film-poster.jpg"), join(out, "launch-film-poster.jpg"));
 copyFileSync(join(here, "og-image.png"), join(out, "og-image.png"));
+// The logo at the top of every email the API sends (server/src/mail.rs links PUBLIC_ORIGIN/welcome/email/logo-mark.png).
+mkdirSync(join(out, "email"), { recursive: true });
+copyFileSync(join(here, "email", "logo-mark.png"), join(out, "email", "logo-mark.png"));
 copyFileSync(join(root, "packages/ui/src/tokens.css"), join(out, "tokens.css"));
 if (GTM_ID) copyFileSync(join(here, "gtm-init.js"), join(out, "gtm-init.js"));
 if (X_PIXEL_ID) copyFileSync(join(here, "consent.js"), join(out, "consent.js"));
