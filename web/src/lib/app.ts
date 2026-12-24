@@ -658,7 +658,12 @@ export function errorMessage(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.status === 429) return "Too many attempts. Wait a moment and try again.";
     if (e.status === 403) return e.message || "You don't have permission to do that.";
+    if (e.status === 502 || e.status === 503 || e.status === 504) return "The vault server is starting up or busy. Wait a minute and try again.";
     return e.message || `Request failed (${e.status})`;
+  }
+  // fetch() rejects with a TypeError when the network or the server can't be reached at all.
+  if (e instanceof TypeError && /failed to fetch|networkerror|load failed|network request failed/i.test(e.message)) {
+    return "Can't reach the vault server. Check your connection and try again in a minute.";
   }
   if (e instanceof Error) {
     if (/decryption failed|Opaque|authentication protocol/i.test(e.message)) return usedSecretKey ? "Incorrect master password or Secret Key." : "Incorrect master password.";

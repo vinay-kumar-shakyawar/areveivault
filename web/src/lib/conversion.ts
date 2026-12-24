@@ -10,7 +10,8 @@
  * (av_marketing=1). No email, password or vault data goes anywhere near it.
  */
 
-const FRAME_URL = "/welcome/signup-conversion.html";
+// Extension-less: the host serves pages with cleanUrls, and the frame's headers are keyed on this path.
+const FRAME_URL = "/welcome/signup-conversion";
 const FRAME_ID = "signup-conversion";
 
 function cookie(name: string): string | null {

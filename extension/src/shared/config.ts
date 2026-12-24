@@ -14,4 +14,5 @@ export const DEFAULT_AUTOLOCK_MINUTES = 5;
 export const CLIPBOARD_CLEAR_MS = 30_000;
 export const PENDING_CAPTURE_TTL_MS = 5 * 60_000;
 export const MENU_TOKEN_TTL_MS = 2 * 60_000;
-export const SYNC_INTERVAL_MINUTES = 1;
+// Background sync; the vault also syncs right after unlock and every save.
+export const SYNC_INTERVAL_MINUTES = 5;

@@ -135,7 +135,15 @@ export const TYPES: Record<ItemType, TypeSpec> = {
   document: { label: "File attachment", icon: Paperclip, fields: [], defaults: {} },
 };
 
-export const TYPE_ORDER: ItemType[] = ["login", "authenticator", "recovery_codes", "api_key", "ssh_key", "server", "secure_note", "document"];
+/**
+ * File uploads can be switched off per build (VITE_DISABLE_UPLOADS=1) for a host whose server has
+ * no lasting file storage: the hosted vault on Render's free plan loses files on every restart.
+ * Files already attached stay listed and can be removed.
+ */
+export const UPLOADS_ENABLED = import.meta.env.VITE_DISABLE_UPLOADS !== "1";
+
+const ALL_TYPES: ItemType[] = ["login", "authenticator", "recovery_codes", "api_key", "ssh_key", "server", "secure_note", "document"];
+export const TYPE_ORDER: ItemType[] = UPLOADS_ENABLED ? ALL_TYPES : ALL_TYPES.filter((x) => x !== "document");
 
 export function emptyItem(type: ItemType) {
   return {

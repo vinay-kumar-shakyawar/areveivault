@@ -29,8 +29,9 @@ import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, rm
 import { createServer } from "node:http";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildDocs } from "./docs/build-docs.mjs";
-import { buildLegal } from "./legal/build-legal.mjs";
+import { buildDocs, PAGES as DOC_PAGES } from "./docs/build-docs.mjs";
+import { buildLegal, PAGES as LEGAL_PAGES } from "./legal/build-legal.mjs";
+import { applySeo } from "./seo.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -88,7 +89,8 @@ mkdirSync(join(out, "fonts"), { recursive: true });
 
 // thanks.html and request-failed.html are where the API sends the visitor after the form post;
 // support-thanks.html after the support form (support.html).
-for (const page of ["index.html", "install-extension.html", "thanks.html", "request-failed.html", "support.html", "support-thanks.html"]) {
+// 404.html is what the host serves, with status 404, for any address that isn't a page.
+for (const page of ["index.html", "install-extension.html", "thanks.html", "request-failed.html", "support.html", "support-thanks.html", "404.html"]) {
   const html = readFileSync(join(here, page), "utf8")
     // Browsers can't install an extension from a page; the button opens the store listing.
     .replace(/<!--ext-->([\s\S]*?)<!--\/ext-->/g, EXTENSION_URL ? "$1" : "")
@@ -153,6 +155,8 @@ writeFileSync(
 copyFileSync(join(here, "styles.css"), join(out, "styles.css"));
 copyFileSync(join(here, "launch-film-poster.jpg"), join(out, "launch-film-poster.jpg"));
 copyFileSync(join(here, "og-image.png"), join(out, "og-image.png"));
+// The Organization logo in the home page's structured data (Google wants at least 112 px).
+copyFileSync(join(here, "logo-512.png"), join(out, "logo-512.png"));
 // The logo at the top of every email the API sends (server/src/mail.rs links PUBLIC_ORIGIN/welcome/email/logo-mark.png).
 mkdirSync(join(out, "email"), { recursive: true });
 copyFileSync(join(here, "email", "logo-mark.png"), join(out, "email", "logo-mark.png"));
@@ -171,6 +175,23 @@ if (X_SIGNUP_EVENT) {
   copyFileSync(join(here, "signup-conversion.js"), join(out, "signup-conversion.js"));
 }
 if (EXTENSION_ZIP_FILE) copyFileSync(EXTENSION_ZIP_FILE, join(out, ZIP_NAME));
+
+// Canonicals, social tags, structured data, robots.txt, sitemap.xml, llms.txt (see seo.mjs).
+// CLEAN_URLS=1 when the host serves pages without ".html" (web/vercel.json sets cleanUrls).
+// SAME_AS: comma-separated profile URLs (LinkedIn, X, Product Hunt…) for the Organization schema.
+const SAME_AS = (process.env.SAME_AS || "").split(",").map((s) => s.trim()).filter(Boolean);
+for (const u of SAME_AS) if (!/^https:\/\/[^\s"<>]+$/.test(u)) throw new Error("SAME_AS entries must be https:// URLs");
+const indexed = applySeo({
+  out,
+  src: here,
+  siteUrl: SITE_URL,
+  cleanLinks: process.env.CLEAN_URLS === "1",
+  supportEmail: LEGAL_SUPPORT,
+  sameAs: SAME_AS,
+  docs: DOC_PAGES,
+  legal: LEGAL_PAGES,
+});
+console.log(`seo: ${indexed} pages in sitemap.xml`);
 
 // Self-hosted fonts from the web app's @fontsource packages (no Google Fonts / CDNs).
 const fontDirs = [

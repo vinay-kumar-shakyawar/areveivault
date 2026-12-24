@@ -4,8 +4,8 @@
         <table class="docs-table">
           <thead><tr><th>Part</th><th>What we use</th></tr></thead>
           <tbody>
-            <tr><td>Two secrets</td><td>Your vault opens with your master password plus a Secret Key that is generated on your device. The Secret Key lives only on your devices and your printed Emergency Kit.</td></tr>
-            <tr><td>Key derivation</td><td><code>Argon2id</code> turns your master password and Secret Key into your encryption keys. It is deliberately slow, which makes guessing expensive.</td></tr>
+            <tr><td>Master password</td><td>Your vault opens with your master password, which never leaves your device. Accounts created before 7 December 2026 also used a device-held Secret Key; it is asked for one last time and then retired.</td></tr>
+            <tr><td>Key derivation</td><td><code>Argon2id</code> turns your master password into your encryption keys. It is deliberately slow and memory-hard, which makes guessing expensive.</td></tr>
             <tr><td>Encryption</td><td><code>XChaCha20-Poly1305</code>, with a separate key for every item. Item names, website addresses, notes and attachments are encrypted, not only passwords.</td></tr>
             <tr><td>Sign-in</td><td><code>OPAQUE</code>, a protocol that proves you know your master password without sending it to us, not even in scrambled form.</td></tr>
             <tr><td>Two-step sign-in</td><td>A 6-digit code from an authenticator app is required on every account. Ten single-use backup codes are printed on your Emergency Kit; we keep only keyed hashes of them.</td></tr>
@@ -20,13 +20,13 @@
         <ul>
           <li><strong>Can't read:</strong> everything in your vault, including item names and website addresses, and your encrypted keys.</li>
           <li><strong>Can read:</strong> your email address, your list of devices and sessions with IP addresses, team membership and roles, and the activity log of security events.</li>
-          <li><strong>Never receive:</strong> your master password and your Secret Key.</li>
+          <li><strong>Never receive:</strong> your master password or your recovery code.</li>
         </ul>
-        <p>If our database were copied tomorrow, the vault data in it would be unusable without both your master password and your Secret Key.</p>
+        <p>If our database were copied tomorrow, it would hold only encrypted data and OPAQUE records. To open a vault, an attacker would have to guess its master password offline, and Argon2id makes every guess slow. A long, unique master password is what keeps your vault closed.</p>
 
         <h2 id="threat-model">What this protects against</h2>
         <ul>
-          <li><strong>A breach of our servers or database.</strong> An attacker gets encrypted data. Guessing a master password does not help without the Secret Key, which was never on the server.</li>
+          <li><strong>A breach of our servers or database.</strong> An attacker gets encrypted data. To read any of it they would have to guess your master password offline, one slow Argon2id guess at a time. Your password itself was never on the server.</li>
           <li><strong>A curious or compelled operator.</strong> We cannot read your vault, so we cannot be made to hand over readable contents.</li>
           <li><strong>Phishing sites.</strong> The extension offers a login only on the exact site it belongs to, never fills without your click, and ignores hidden fields and look-alike domains.</li>
           <li><strong>A lost or unattended laptop.</strong> By default the vault locks itself after 5 minutes idle and when the browser closes, and the clipboard is cleared 30 seconds after you copy a secret.</li>
@@ -37,7 +37,7 @@
         <p>We would rather say this plainly than have you assume otherwise.</p>
         <ul>
           <li><strong>Malware on your device.</strong> If your computer is compromised while your vault is unlocked, no password manager can protect what is on screen or in memory.</li>
-          <li><strong>A weak or reused master password combined with a leaked Secret Key.</strong> Choose a strong master password and keep your Emergency Kit private.</li>
+          <li><strong>A weak or reused master password.</strong> Slow hashing makes guessing expensive, not impossible. Choose a long master password you use nowhere else, and keep your Emergency Kit private.</li>
           <li><strong>People you share with.</strong> Someone with access to a project can use the credentials in it. Read-only and copy-only access limit what the app shows them, and the activity log records what they did, but access cannot be un-given after the fact. Change shared credentials when someone leaves.</li>
           <li><strong>A web app served by us.</strong> Like every web-based vault, you rely on us delivering honest code. We reduce that risk with a strict Content Security Policy, no third-party code inside the vault, and reproducible, signed builds so that what we ship can be checked against the public source.</li>
         </ul>

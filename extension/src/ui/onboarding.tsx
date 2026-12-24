@@ -163,13 +163,13 @@ function Account() {
         <ol>
           <li>
             No account yet?{" "}
-            <a href={s.vaultOrigin} target="_blank" rel="noreferrer">
+            <a href={`${s.vaultOrigin}/signup`} target="_blank" rel="noreferrer">
               Create one in the web vault
             </a>
-            . Keep the Emergency Kit it gives you: it holds your Secret Key.
+            . Keep the Emergency Kit it gives you: it holds your two-step backup codes.
           </li>
           <li>Click the Arevei Vault icon in the browser toolbar (pin it from the puzzle-piece menu if you don't see it).</li>
-          <li>{s.signedIn ? "Unlock with your master password." : "Sign in with your email, master password, Secret Key and two-factor code."}</li>
+          <li>{s.signedIn ? "Unlock with your master password." : "Sign in with your email, master password and two-step code."}</li>
         </ol>
       )}
     </section>

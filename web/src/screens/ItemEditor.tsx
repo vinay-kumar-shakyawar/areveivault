@@ -6,7 +6,7 @@ import { GeneratorPanel } from "../components/Generator";
 import { QrImport } from "../components/QrImport";
 import { api, ConflictError, engine, errorMessage, saveItem } from "../lib/app";
 import { fileToB64, b64ToBytes } from "../lib/files";
-import { emptyItem, FIELD_HINTS, TYPE_ORDER, TYPES, type FieldSpec } from "../lib/itemTypes";
+import { emptyItem, FIELD_HINTS, TYPE_ORDER, TYPES, UPLOADS_ENABLED, type FieldSpec } from "../lib/itemTypes";
 import { markdownToNotes, notesToMarkdown } from "../lib/richtext";
 import { toast } from "../lib/toast";
 
@@ -403,7 +403,7 @@ export function ItemEditor({ target, onClose, onSaved }: { target: EditorTarget;
           </div>
 
           <div className="space-y-2">
-            <div className="av-label">Attachments (encrypted, max 10 MB each)</div>
+            <div className="av-label">{UPLOADS_ENABLED ? "Attachments (encrypted, max 10 MB each)" : "Attachments"}</div>
             {(item.attachments ?? [])
               .filter((a) => !removedAttachments.includes(a.id))
               .map((a) => (
@@ -424,7 +424,9 @@ export function ItemEditor({ target, onClose, onSaved }: { target: EditorTarget;
                 </IconButton>
               </div>
             ))}
-            {sharedIn ? (
+            {!UPLOADS_ENABLED ? (
+              <div className="text-[12px] text-muted">Attaching files is not available yet. Paste text such as keys or certificates into a field or a secure note instead.</div>
+            ) : sharedIn ? (
               <div className="text-[12px] text-muted">Only the owner can add files to a shared item.</div>
             ) : (
               <Button size="sm" onClick={() => fileRef.current?.click()}>

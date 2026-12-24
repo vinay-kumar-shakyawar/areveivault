@@ -545,15 +545,41 @@ async function onContentMessage(raw: unknown, sender: chrome.runtime.MessageSend
   }
 }
 
+/** The vault's own web app (built-in, extra or the connected self-hosted server): never filled or captured. */
+async function isVaultPage(url: string | undefined): Promise<boolean> {
+  let origin: string;
+  try {
+    origin = new URL(url ?? "").origin;
+  } catch {
+    return false;
+  }
+  return isVaultOrigin(origin) || origin === (await store.getServer());
+}
+
+/** Same site (registrable domain, e.g. example.com for app.example.com), for re-offering a capture. */
+async function sameSite(a: string, b: string | undefined): Promise<boolean> {
+  if (!b) return false;
+  const e = await engine();
+  const site = async (url: string) => {
+    const info = await e.call<{ registrable_domain: string | null; host: string } | null>("parse_url", { url });
+    return info?.registrable_domain ?? info?.host ?? null;
+  };
+  const [x, y] = await Promise.all([site(a), site(b)]);
+  return !!x && x === y;
+}
+
 async function handleContent(msg: NonNullable<ReturnType<typeof validateContentMessage>>, sender: chrome.runtime.MessageSender): Promise<unknown> {
   const frame = senderFrame(sender);
+  if (msg.type !== "cs:hello" && (await isVaultPage(frame?.url ?? sender.url))) return {};
   switch (msg.type) {
     case "cs:hello": {
       if (sender.frameId !== 0 || !sender.tab?.id) return {};
       // Re-show an undecided capture on the next page (the form usually navigates away
-      // right after submit, destroying the prompt that was opened on the old page).
+      // right after submit, destroying the prompt that was opened on the old page). Only on the
+      // same site: a prompt for one site must not follow the user to the next one.
       const p = pending.forTab(sender.tab.id);
-      return p && (!p.shown || Date.now() - p.createdAt < 60_000) ? { prompt: p.token, kind: p.kind } : {};
+      if (!p || (p.shown && Date.now() - p.createdAt >= 60_000)) return {};
+      return (await sameSite(p.url, sender.url ?? sender.tab.url)) ? { prompt: p.token, kind: p.kind } : {};
     }
     case "cs:open-menu":
     case "cs:shortcut-fill": {
@@ -1095,7 +1121,11 @@ chrome.alarms.onAlarm.addListener((a) => {
     void syncNow();
   }
 });
-void chrome.alarms.create("sync", { periodInMinutes: SYNC_INTERVAL_MINUTES });
+// Created once: re-creating it each time the worker wakes would restart its clock, and a worker
+// woken more often than the period (every page load sends cs:hello) would never sync.
+void chrome.alarms.get("sync").then((a) => {
+  if (!a || a.periodInMinutes !== SYNC_INTERVAL_MINUTES) void chrome.alarms.create("sync", { periodInMinutes: SYNC_INTERVAL_MINUTES });
+});
 
 chrome.idle.setDetectionInterval(60);
 chrome.idle.onStateChanged.addListener((state) => {
@@ -1110,10 +1140,12 @@ chrome.runtime.onInstalled.addListener((details) => {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({ id: "fill-login", title: "Fill login", contexts: ["editable"] });
     chrome.contextMenus.create({ id: "generate-password", title: "Generate password", contexts: ["editable"] });
-    chrome.contextMenus.create({ id: "copy-totp", title: "Copy one-time code", contexts: ["page", "editable"] });
+    chrome.contextMenus.create({ id: "copy-totp", title: "Copy one-time code", contexts: ["editable"] });
   });
   if (details.reason === "install" && !__E2E__) void chrome.tabs.create({ url: chrome.runtime.getURL("onboarding.html") });
   // Inject into tabs that were already open (content scripts only run on new loads otherwise).
+  // Not after a browser update: those tabs already run the script.
+  if (details.reason !== "install" && details.reason !== "update") return;
   void chrome.tabs.query({ url: ["http://*/*", "https://*/*"] }).then((tabs) => {
     for (const t of tabs) {
       if (t.id) void chrome.scripting.executeScript({ target: { tabId: t.id, allFrames: true }, files: ["content.js"] }).catch(() => {});

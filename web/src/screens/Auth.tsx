@@ -436,6 +436,17 @@ function Signup({ onLogin }: { onLogin: () => void }) {
           <p className="text-[12px] text-muted">
             Arevei can't reset your master password. Once you are in, create a recovery code in Settings so a forgotten password can be replaced. Without one, your Personal Vault can't be recovered.
           </p>
+          <p className="text-[12px] text-muted">
+            By creating an account you agree to the{" "}
+            <a className="underline underline-offset-2 hover:text-fg" href="/terms" target="_blank" rel="noopener">
+              Terms of Service
+            </a>{" "}
+            and{" "}
+            <a className="underline underline-offset-2 hover:text-fg" href="/privacy" target="_blank" rel="noopener">
+              Privacy Policy
+            </a>
+            .
+          </p>
           <ErrorNote error={error} />
           <Button type="submit" variant="primary" block loading={busy} data-testid="signup-submit">
             {busy ? "Generating keys…" : "Continue"}

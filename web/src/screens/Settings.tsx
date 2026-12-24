@@ -67,7 +67,7 @@ export function SettingsScreen() {
             ))}
           </Select>
         </Row>
-        <Row label="Change master password" hint="Requires the server endpoint PUT /account/password (not yet in the API).">
+        <Row label="Change master password" hint="Coming soon. Until then, a recovery code from your account settings can replace a forgotten password.">
           <Button disabled title="Not available yet">
             Change…
           </Button>

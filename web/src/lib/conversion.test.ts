@@ -31,7 +31,7 @@ describe("reportSignupConversion", () => {
     reportSignupConversion(true);
     expect(document.querySelectorAll("iframe")).toHaveLength(1);
     expect(frame()!.getAttribute("sandbox")).toBe("allow-scripts");
-    expect(frame()!.getAttribute("src")).toBe("/welcome/signup-conversion.html?twclid=2-abc_DEF-123");
+    expect(frame()!.getAttribute("src")).toBe("/welcome/signup-conversion?twclid=2-abc_DEF-123");
     expect(frame()!.hidden).toBe(true);
   });
 
@@ -39,6 +39,6 @@ describe("reportSignupConversion", () => {
     document.cookie = "av_marketing=1; Path=/";
     document.cookie = "av_twclid=a%26email%3Dx; Path=/";
     reportSignupConversion(true);
-    expect(frame()!.getAttribute("src")).toBe("/welcome/signup-conversion.html");
+    expect(frame()!.getAttribute("src")).toBe("/welcome/signup-conversion");
   });
 });

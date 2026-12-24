@@ -1,33 +1,28 @@
-        <p class="section-lede">Creating a vault takes four short steps and about five minutes. You need an email address and an authenticator app on your phone (Google Authenticator, Authy or similar).</p>
+        <p class="section-lede">Creating a vault takes three short steps and about five minutes. You need an email address, a phone number and an authenticator app on your phone (Google Authenticator, Authy or similar).</p>
 
         <h2>Before you start</h2>
-        <p>Arevei Vault protects your data with two secrets:</p>
+        <p>Arevei Vault protects your account with two things:</p>
         <ul>
-          <li><strong>Your master password</strong>, which you choose and only you know.</li>
-          <li><strong>Your Secret Key</strong>, which the vault generates for you. It starts with <code>AV1-</code>.</li>
+          <li><strong>Your master password</strong>, which you choose and only you know. Your vault is encrypted on your device with it.</li>
+          <li><strong>Your authenticator app</strong>, which gives you a 6-digit code each time you sign in.</li>
         </ul>
-        <p>Your vault is encrypted on your device with both. We never receive either one, so we can't read your vault and we can't reset your master password.</p>
+        <p>We never receive your master password, so we can't read your vault and we can't reset your master password. Choose one that is long and that you will remember.</p>
 
         <h2>Create your vault</h2>
         <ol class="docs-steps">
           <li>
-            <h3>Enter your email and choose a master password</h3>
-            <p>Go to <a href="{{APP_URL}}/signup">Create your vault</a>. Enter your <strong>Email</strong>, a <strong>Master password</strong> and the same password again under <strong>Confirm master password</strong>, then press <strong>Continue</strong>.</p>
+            <h3>Enter your details and choose a master password</h3>
+            <p>Go to <a href="{{APP_URL}}/signup">Create your vault</a>. Enter your <strong>Email</strong>, your <strong>Phone number</strong> with its country code, a <strong>Master password</strong> and the same password again under <strong>Confirm master password</strong>, then press <strong>Continue</strong>. We call the phone number only if you are ever locked out, to confirm it's you.</p>
             <p>The strength meter must show <strong>Strong</strong> or <strong>Very strong</strong>. A passphrase of four or more random words works well and is easier to remember than a short, complex password.</p>
           </li>
           <li>
-            <h3>Save your Secret Key and Emergency Kit</h3>
-            <p>The next screen shows your Secret Key. Press <strong>Download Emergency Kit (PDF)</strong>, then <strong>I saved my Emergency Kit</strong>.</p>
-            <p>The Emergency Kit is a one-page PDF with your sign-in address, email and Secret Key, a QR code with the same details, ten backup codes for the day you lose your authenticator app, and a blank line where you can write your master password by hand. Print it or store it somewhere safe and offline.</p>
-          </li>
-          <li>
-            <h3>Confirm you saved it</h3>
-            <p>Type the last 4 characters of your Secret Key from the Emergency Kit (ignore the dashes) and press <strong>Continue</strong>.</p>
+            <h3>Save your Emergency Kit</h3>
+            <p>The next screen shows ten backup codes. Press <strong>Download Emergency Kit (PDF)</strong>, then <strong>I saved my Emergency Kit</strong>.</p>
+            <p>The Emergency Kit is a one-page PDF with your sign-in address, your email, a blank line where you can write your master password by hand, and the ten backup codes. Each code works once in place of the 6-digit code, for the day your authenticator app is not at hand. The codes are shown only now. Print the kit or store it somewhere safe and offline.</p>
           </li>
           <li>
             <h3>Set up two-step verification</h3>
-            <p>Two-step verification is required for every account. Open your authenticator app, scan the QR code on screen (or type the key shown under <strong>Or enter this key manually</strong>), then enter the <strong>6-digit code</strong> the app shows.</p>
-            <p>Leave <strong>Remember Secret Key on this device</strong> on if this is your own computer, then press <strong>Verify and open vault</strong>.</p>
+            <p>Two-step verification is required for every account. Open your authenticator app, scan the QR code on screen (or type the key shown under <strong>Or enter this key manually</strong>), then enter the <strong>6-digit code</strong> the app shows and press <strong>Verify and open vault</strong>.</p>
           </li>
         </ol>
 

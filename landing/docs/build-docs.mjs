@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 
 export const PAGES = [
-  { group: "Start here", slug: "getting-started", title: "Create your vault", desc: "Sign up, save your Secret Key and Emergency Kit, and turn on two-step verification." },
+  { group: "Start here", slug: "getting-started", title: "Create your vault", desc: "Sign up, turn on two-step verification and save your Emergency Kit with its backup codes." },
   { group: "Start here", slug: "sign-in", title: "Sign in, lock and unlock", desc: "Signing in on a new device, unlocking, auto-lock and signing out." },
   { group: "Start here", slug: "import-export", title: "Import and export", desc: "Bring passwords over from Chrome, Bitwarden, 1Password or LastPass, and take your data out." },
   { group: "Using your vault", slug: "items", title: "Add and manage items", desc: "Logins, API keys, SSH keys, servers, notes and files: every item type and field." },
@@ -22,9 +22,9 @@ export const PAGES = [
   { group: "Using your vault", slug: "password-generator", title: "Password generator", desc: "Generate strong passwords and passphrases." },
   { group: "Using your vault", slug: "security-checkup", title: "Security check-up", desc: "Find weak, reused, old and breached passwords." },
   { group: "Browser extension", slug: "browser-extension", title: "Browser extension", desc: "Install the extension, autofill logins, and save new passwords as you go." },
-  { group: "Account and team", slug: "settings", title: "Settings and devices", desc: "Auto-lock, clipboard clearing, theme, your Secret Key, backup and recovery codes, and signed-in devices." },
+  { group: "Account and team", slug: "settings", title: "Settings and devices", desc: "Auto-lock, clipboard clearing, theme, backup and recovery codes, and signed-in devices." },
   { group: "Account and team", slug: "team", title: "Work with a team", desc: "Invite people, approve them, share projects, set access and offboard cleanly." },
-  { group: "Account and team", slug: "account-recovery", title: "Lost access and recovery", desc: "What to do if you lose your master password, Secret Key, authenticator app, phone or laptop." },
+  { group: "Account and team", slug: "account-recovery", title: "Lost access and recovery", desc: "What to do if you lose your master password, Emergency Kit, authenticator app, phone or laptop." },
   { group: "Help", slug: "troubleshooting", title: "Troubleshooting and FAQ", desc: "Fixes for common problems and answers to common questions." },
 ];
 
@@ -56,7 +56,7 @@ export function buildDocs({ out, base, appUrl, appHost, headTags, bodyTags, supp
   const fill = (s) => s.replaceAll("{{APP_URL}}", appUrl).replaceAll("{{APP_HOST}}", appHost).replaceAll("{{HOME}}", home).replaceAll("{{INSTALL}}", `${base}install-extension.html`);
   const groups = [...new Set(PAGES.map((p) => p.group))];
   const contact = supportEmail
-    ? `<p class="docs-contact">Still stuck? Email <a href="mailto:${esc(supportEmail)}">${esc(supportEmail)}</a>. Never send us your master password or Secret Key; we will never ask for them.</p>`
+    ? `<p class="docs-contact">Still stuck? Email <a href="mailto:${esc(supportEmail)}">${esc(supportEmail)}</a>. Never send us your master password, backup codes or recovery code; we will never ask for them.</p>`
     : "";
 
   const shell = ({ title, desc, current, body }) => `<!doctype html>

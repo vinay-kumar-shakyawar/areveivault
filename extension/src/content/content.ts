@@ -7,6 +7,7 @@
 
 import { capturedPassword, classifyInput, fillOtp, findGroups, isFillable, setFieldValue, type FieldGroup } from "../shared/fields";
 import type { FieldKind } from "../shared/messages";
+import { EXTRA_VAULT_ORIGINS, VAULT_ORIGIN } from "../shared/config";
 
 const ICON_SIZE = 20;
 const icons = new Map<HTMLInputElement, HTMLDivElement>();
@@ -17,7 +18,29 @@ let prompt: HTMLDivElement | null = null;
 let lastCreds: { username: string; password: string; field: HTMLInputElement; ts: number; group: FieldGroup } | null = null;
 let lastUsername = "";
 
-const send = <T = any>(msg: unknown): Promise<T> => chrome.runtime.sendMessage(msg) as Promise<T>;
+// Every listener this copy of the script adds goes through this signal, so teardown() can remove
+// them all. A second copy (re-injected into an open tab after an install or update) tears the
+// first one down, and a copy whose extension was updated or removed tears itself down.
+const life = new AbortController();
+const on = { signal: life.signal };
+const bound = new WeakSet<HTMLInputElement>();
+
+/** False once the extension was reloaded, updated or removed under this page. */
+function alive(): boolean {
+  try {
+    return !!chrome.runtime?.id;
+  } catch {
+    return false;
+  }
+}
+
+const send = <T = any>(msg: unknown): Promise<T> => {
+  if (!alive()) {
+    teardown();
+    return Promise.resolve({} as T);
+  }
+  return chrome.runtime.sendMessage(msg) as Promise<T>;
+};
 
 function groupOf(el: HTMLInputElement): FieldGroup | undefined {
   return groups.find((g) => g.username === el || g.passwords.some((p) => p.el === el) || g.otp.includes(el));
@@ -106,6 +129,12 @@ function positionIcon(field: HTMLInputElement, host: HTMLDivElement) {
     return;
   }
   const r = field.getBoundingClientRect();
+  // Something of the page's is drawn over the field (a sticky header it scrolled under, a modal,
+  // a cookie banner): hide the icon rather than paint it on top of that.
+  if (covered(field, r)) {
+    host.style.display = "none";
+    return;
+  }
   // Measure before showing, so our own icon is never mistaken for something of the page's.
   const spot = spotFor(field, r);
   const btn = iconButtons.get(host);
@@ -121,6 +150,14 @@ function positionIcon(field: HTMLInputElement, host: HTMLDivElement) {
     host.style.left = `${r.right + window.scrollX - 10}px`;
     host.style.top = `${r.top + window.scrollY - 6}px`;
   }
+}
+
+function covered(field: HTMLInputElement, r: DOMRect): boolean {
+  const x = r.left + r.width / 2;
+  const y = r.top + r.height / 2;
+  if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) return false; // off screen: nothing to check
+  const top = document.elementsFromPoint(x, y).find((el) => !isOurs(el));
+  return !!top && top !== field && !top.contains(field) && !field.contains(top);
 }
 
 let rafPending = false;
@@ -149,16 +186,24 @@ function scan() {
     const fields = [loginish ? g.username : null, ...g.passwords.map((p) => p.el), ...g.otp].filter(Boolean) as HTMLInputElement[];
     for (const f of fields) {
       attachIcon(f);
-      if (!(f as any).__areveiBound) {
-        (f as any).__areveiBound = true;
-        f.addEventListener("input", () => onFieldInput(f));
-        f.addEventListener("focus", (e) => {
-          activeField = f;
-          if (e.isTrusted) scheduleAutoSuggest(f);
-        });
-        f.addEventListener("keydown", (e) => {
-          if (e.key === "Enter" && e.isTrusted) captureGroup(groupOf(f));
-        });
+      if (!bound.has(f)) {
+        bound.add(f);
+        f.addEventListener("input", () => onFieldInput(f), on);
+        f.addEventListener(
+          "focus",
+          (e) => {
+            activeField = f;
+            if (e.isTrusted) scheduleAutoSuggest(f);
+          },
+          on,
+        );
+        f.addEventListener(
+          "keydown",
+          (e) => {
+            if (e.key === "Enter" && e.isTrusted) captureGroup(groupOf(f));
+          },
+          on,
+        );
       }
     }
   }
@@ -174,16 +219,35 @@ function onFieldInput(f: HTMLInputElement) {
   if (pw) lastCreds = { username: g.username?.value || lastUsername, password: pw, field: g.passwords[0]?.el ?? f, ts: Date.now(), group: g };
 }
 
+/** A mutation caused by our own icons, menu or prompt (moving an icon on scroll, adding a host). */
+function ownRecord(r: MutationRecord): boolean {
+  if (r.target instanceof Element && isOurs(r.target)) return true;
+  if (r.type !== "childList") return false;
+  const nodes = [...r.addedNodes, ...r.removedNodes];
+  return nodes.length > 0 && nodes.every((n) => n instanceof Element && isOurs(n));
+}
+
+// Rescan 250 ms after the page settles, but at least once a second: pages that never stop
+// changing (carousels, tickers, clocks) must not keep a login form that opens later unscanned.
+const SCAN_QUIET_MS = 250;
+const SCAN_MAX_WAIT_MS = 1000;
 let scanTimer: number | undefined;
-const observer = new MutationObserver(() => {
+let scanDue = 0;
+const observer = new MutationObserver((records) => {
+  if (!alive()) return teardown();
+  if (records.every(ownRecord)) return;
+  const now = Date.now();
+  if (!scanDue) scanDue = now + SCAN_MAX_WAIT_MS;
   clearTimeout(scanTimer);
   scanTimer = window.setTimeout(() => {
+    scanDue = 0;
     checkSpaSubmit();
+    checkHeldPrompt();
     // Layout may have changed (an eye button appeared, the form re-rendered): measure icon spots again.
     spots = new WeakMap();
     scan();
     repositionAll();
-  }, 250);
+  }, Math.max(0, Math.min(SCAN_QUIET_MS, scanDue - now)));
 });
 
 // ------------------------------------------------------------------ menu
@@ -266,13 +330,17 @@ document.addEventListener(
       if (!path.includes(menu.host) && ![...icons.values()].some((h) => path.includes(h))) dismissMenu();
     }
   },
-  true,
+  { capture: true, signal: life.signal },
 );
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") {
-    dismissMenu();
-  }
-});
+document.addEventListener(
+  "keydown",
+  (e) => {
+    if (e.key === "Escape") {
+      dismissMenu();
+    }
+  },
+  on,
+);
 
 // ------------------------------------------------------------------ suggest on focus
 
@@ -289,6 +357,9 @@ function scheduleAutoSuggest(f: HTMLInputElement) {
   clearTimeout(autoTimer);
   autoTimer = window.setTimeout(() => {
     if (menu || dismissed.has(f) || document.activeElement !== f || f.value || !isFillable(f)) return;
+    // A login widget framed smaller than the menu can't show it whole (it would be refused as
+    // covered); the icon, the shortcut and the toolbar popup still work there.
+    if (window.top !== window && (window.innerHeight < 300 || window.innerWidth < 330)) return;
     const g = groupOf(f);
     if (!g || (g.kind !== "login" && g.kind !== "signup")) return;
     const kind = classifyInput(f);
@@ -328,14 +399,46 @@ function showPrompt(token: string) {
 
 // ------------------------------------------------------------------ capture
 
+/**
+ * A capture waiting for the login to succeed. The prompt is not shown on the click itself: a
+ * mistyped password would otherwise be offered for saving, or worse, as an update over the right
+ * one. It appears once the password field goes away (a single-page app signed in), or on the
+ * next page (the service worker re-offers it from cs:hello).
+ */
+let held: { token: string; field: HTMLInputElement; ts: number } | null = null;
+const HOLD_MS = 60_000;
+
+function holdPrompt(token: string, field: HTMLInputElement | undefined) {
+  if (!field) return showPrompt(token);
+  held = { token, field, ts: Date.now() };
+  for (const ms of [1500, 4000]) window.setTimeout(checkHeldPrompt, ms);
+}
+
+function checkHeldPrompt() {
+  if (!held) return;
+  if (Date.now() - held.ts > HOLD_MS) {
+    held = null;
+    return;
+  }
+  if (!held.field.isConnected || !isFillable(held.field)) {
+    const t = held.token;
+    held = null;
+    showPrompt(t);
+  }
+}
+
+/** The page still shows a password field: after a submit, most likely the login failed. */
+const passwordFieldVisible = () => groups.some((g) => g.passwords.some((p) => isFillable(p.el)));
+
 function captureGroup(g: FieldGroup | undefined) {
   if (!g || !g.passwords.length) return;
   const password = capturedPassword(g);
   if (!password) return;
   const username = (g.username?.value || lastUsername || "").trim();
   lastCreds = null;
+  const field = g.passwords.find((p) => p.el.value === password)?.el ?? g.passwords[0]?.el;
   void send<{ prompt?: string }>({ type: "cs:capture", username, password, formKind: g.kind }).then((r) => {
-    if (r?.prompt) showPrompt(r.prompt);
+    if (r?.prompt) holdPrompt(r.prompt, field);
   });
 }
 
@@ -345,7 +448,7 @@ document.addEventListener(
     const form = e.target as HTMLFormElement;
     captureGroup(groups.find((g) => g.root === form) ?? groups.find((g) => g.passwords.some((p) => p.el.form === form)));
   },
-  true,
+  { capture: true, signal: life.signal },
 );
 
 document.addEventListener(
@@ -361,7 +464,7 @@ document.addEventListener(
       captureGroup(g);
     }
   },
-  true,
+  { capture: true, signal: life.signal },
 );
 
 /** SPA heuristic: the password field vanished shortly after the user typed credentials. */
@@ -408,7 +511,7 @@ function fillGenerated(password: string) {
   if (g) onFieldInput(targets[0]);
 }
 
-chrome.runtime.onMessage.addListener((m, sender) => {
+function onWorkerMessage(m: any, sender: chrome.runtime.MessageSender) {
   if (sender.id !== chrome.runtime.id || sender.tab) return; // only the service worker
   switch (m?.type) {
     case "fill":
@@ -435,15 +538,58 @@ chrome.runtime.onMessage.addListener((m, sender) => {
       break;
     }
   }
-});
+}
 
 // ------------------------------------------------------------------ boot
 
-function boot() {
+/** The vault's own pages (sign-in, unlock, export): the extension stays out of them entirely. */
+async function isVaultPage(): Promise<boolean> {
+  const o = location.origin;
+  if (o === VAULT_ORIGIN || EXTRA_VAULT_ORIGINS.includes(o)) return true;
+  try {
+    // A self-hosted server the user connected the extension to (store.ts setServer).
+    return (await chrome.storage.local.get("server")).server === o;
+  } catch {
+    return false;
+  }
+}
+
+function teardown() {
+  life.abort();
+  observer.disconnect();
+  clearTimeout(scanTimer);
+  clearTimeout(autoTimer);
+  if (menu) clearInterval(menu.timer);
+  for (const h of icons.values()) h.remove();
+  icons.clear();
+  menu?.host.remove();
+  menu = null;
+  prompt?.remove();
+  prompt = null;
+  held = null;
+  try {
+    chrome.runtime.onMessage.removeListener(onWorkerMessage);
+  } catch {
+    /* extension context already gone */
+  }
+}
+
+async function boot() {
+  // Replace an earlier copy of this script in the same page, and anything it left behind.
+  const g = globalThis as { __areveiTeardown?: () => void };
+  g.__areveiTeardown?.();
+  g.__areveiTeardown = teardown;
+  for (const el of document.querySelectorAll("[data-arevei-icon], [data-arevei-menu], [data-arevei-prompt]")) el.remove();
+  if (await isVaultPage()) {
+    // The page-wide capture listeners are already attached; remove them too.
+    life.abort();
+    return;
+  }
+  chrome.runtime.onMessage.addListener(onWorkerMessage);
   scan();
   observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class", "hidden", "type"] });
-  window.addEventListener("scroll", repositionAll, true);
-  window.addEventListener("resize", repositionAll);
+  window.addEventListener("scroll", repositionAll, { capture: true, signal: life.signal });
+  window.addEventListener("resize", repositionAll, on);
   // A login field the page focused on load (autofocus) gets its suggestion too.
   const focused = document.activeElement;
   if (focused instanceof HTMLInputElement && icons.has(focused)) {
@@ -451,11 +597,13 @@ function boot() {
     scheduleAutoSuggest(focused);
   }
   if (window.top === window) {
-    void send<{ prompt?: string }>({ type: "cs:hello" }).then((r) => {
-      if (r?.prompt) showPrompt(r.prompt);
+    void send<{ prompt?: string; kind?: string }>({ type: "cs:hello" }).then((r) => {
+      // Back on a page with a password field right after an update was captured: the new password
+      // was most likely rejected, so don't offer it over the saved one.
+      if (r?.prompt && !(r.kind === "update" && passwordFieldVisible())) showPrompt(r.prompt);
     });
   }
 }
 
-if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot, { once: true });
-else boot();
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => void boot(), { once: true });
+else void boot();

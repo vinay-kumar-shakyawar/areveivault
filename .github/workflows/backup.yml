@@ -2,7 +2,7 @@
 # on its free plan). The dump is encrypted to an offline age key before it leaves the runner and is
 # stored in private S3-compatible storage, never as a workflow artifact: this repository is public.
 #
-# Does nothing until these repository secrets exist (Settings → Secrets and variables → Actions):
+# Fails (and makes no backup) until these repository secrets exist (Settings → Secrets and variables → Actions):
 #   BACKUP_DATABASE_URL   the direct (not pooled) Postgres connection string
 #   BACKUP_AGE_RECIPIENT  the age public key (age1…); the matching private key stays offline
 #   BACKUP_RCLONE_CONF    an rclone config file with one remote for the private bucket
@@ -35,8 +35,10 @@ jobs:
         id: cfg
         run: |
           if [ -z "$DATABASE_URL" ] || [ -z "$AGE_RECIPIENT" ] || [ -z "$RCLONE_CONF" ] || [ -z "$RCLONE_REMOTE" ]; then
-            echo "::warning::Backup secrets are not set: NO BACKUP WAS MADE. See the top of .github/workflows/backup.yml."
+            # Fail loudly: a green run that made no backup hides the problem (it did, 13–24 Dec 2026).
+            echo "::error::Backup secrets are not set: NO BACKUP WAS MADE. See the top of .github/workflows/backup.yml."
             echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 1
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi

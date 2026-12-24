@@ -188,7 +188,7 @@ pub fn render_html(msg: &Msg, origin: &str, audience: Audience) -> String {
             )),
             Block::Button { label, url } => match safe_url(url) {
                 Some(u) => body.push_str(&format!(
-                    r#"<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 12px;"><tr><td style="border-radius:10px;background:{INK};">
+                    r#"<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 12px;"><tr><td bgcolor="{INK}" style="border-radius:10px;background:{INK};">
 <a href="{u}" target="_blank" style="display:inline-block;padding:13px 24px;font-family:{FONT};font-size:15px;font-weight:600;line-height:20px;color:#ffffff;text-decoration:none;border-radius:10px;">{label}</a>
 </td></tr></table>
 <p style="margin:0 0 20px;font-size:12px;line-height:18px;color:{MUTED};word-break:break-all;">Or paste this link into your browser:<br><a href="{u}" style="color:{MUTED};text-decoration:underline;">{u_text}</a></p>"#,
@@ -258,19 +258,19 @@ pub fn render_html(msg: &Msg, origin: &str, audience: Audience) -> String {
 <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">{preheader}&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:{PAGE};"><tr><td align="center" style="padding:32px 12px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;">
-<tr><td style="background:{INK};border-radius:16px 16px 0 0;padding:20px 28px;">
+<tr><td bgcolor="{INK}" style="background:{INK};border-radius:16px 16px 0 0;padding:20px 28px;">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
 <td style="vertical-align:middle;padding-right:12px;"><img src="{logo}" width="36" height="36" alt="" style="display:block;border:0;border-radius:8px;"></td>
 <td style="vertical-align:middle;font-family:{FONT};font-size:17px;font-weight:600;letter-spacing:.01em;color:#f5f5f5;">Arevei Vault</td>
 </tr></table></td></tr>
 <tr><td style="height:3px;line-height:3px;font-size:0;background:linear-gradient(90deg,#3a3a3a,#c0c0c0,#6b6b6b);background-color:{SILVER};">&nbsp;</td></tr>
-<tr><td style="background:{CARD};border:1px solid {LINE};border-top:0;border-radius:0 0 16px 16px;padding:32px 28px 20px;font-family:{FONT};">
+<tr><td bgcolor="{CARD}" style="background:{CARD};border:1px solid {LINE};border-top:0;border-radius:0 0 16px 16px;padding:32px 28px 20px;font-family:{FONT};">
 <h1 style="margin:0 0 18px;font-size:22px;line-height:30px;font-weight:600;color:{INK};letter-spacing:-.01em;">{heading}</h1>
 {body}
 </td></tr>
 <tr><td style="padding:20px 28px 0;font-family:{FONT};font-size:12px;line-height:19px;color:{MUTED};text-align:center;">
 {footer_extra}<br><br>
-<span style="color:{SILVER};">Arevei Vault · Zero-knowledge password manager for teams</span>
+<span style="color:{SILVER};">Arevei Vault · The password manager for a company of one</span>
 </td></tr>
 </table></td></tr></table>
 </body></html>"#,
@@ -433,6 +433,33 @@ mod tests {
         assert!(t.contains("> WordPress admin for <Acme>"));
         assert!(t.contains("Access: View only"));
         assert!(t.contains("https://vault.test/support"));
+    }
+
+    /// Writes sample emails as HTML files for a visual check in a browser:
+    /// MAIL_PREVIEW_DIR=/tmp/mail cargo test -p arevei-server mail::tests::preview -- --ignored
+    #[test]
+    #[ignore]
+    fn preview() {
+        let dir = std::env::var("MAIL_PREVIEW_DIR").expect("set MAIL_PREVIEW_DIR");
+        std::fs::create_dir_all(&dir).unwrap();
+        let o = "https://vault.arevei.com";
+        let samples = [
+            ("share", sample(), Audience::User),
+            (
+                "welcome",
+                Msg::new("Welcome to Arevei Vault", "Your vault is ready")
+                    .preheader("Three things keep your vault safe, and only you have them.")
+                    .p("Welcome to Arevei Vault. Your account is set up and your vault is encrypted on your device before anything reaches our servers.")
+                    .list(["Your master password. We never see it and cannot reset it.", "Your Emergency Kit with the backup codes."])
+                    .button("Open your vault", format!("{o}/signin")),
+                Audience::User,
+            ),
+            ("staff", Msg::new("New sign-up", "New account created").p("A new account was created.").facts([("Email", "a@b.co")]), Audience::Staff),
+        ];
+        for (name, m, a) in samples {
+            std::fs::write(format!("{dir}/{name}.html"), render_html(&m, o, a)).unwrap();
+            std::fs::write(format!("{dir}/{name}.txt"), render_text(&m, o, a)).unwrap();
+        }
     }
 
     #[test]

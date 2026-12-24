@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-export const UPDATED = "1 December 2026";
+export const UPDATED = "24 December 2026";
 
 export const PAGES = [
   { group: "Legal", slug: "privacy", title: "Privacy Policy", desc: "What Arevei Vault collects, what it can never see, who processes it and your rights.", dated: true },

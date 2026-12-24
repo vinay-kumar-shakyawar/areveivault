@@ -6,7 +6,7 @@ Every piece of cryptography runs on the client, in one Rust engine compiled to W
 
 ## Features
 
-- **Zero-knowledge vaults.** Items are encrypted with XChaCha20-Poly1305 under per-vault keys. Account keys come from your master password (Argon2id) combined with a device-held Secret Key.
+- **Zero-knowledge vaults.** Items are encrypted with XChaCha20-Poly1305 under per-vault keys. Account keys come from your master password alone (Argon2id); sign-in uses OPAQUE, so the password never reaches the server.
 - **No password-equivalent on the server.** Login uses OPAQUE (a PAKE), plus TOTP for two-factor.
 - **Team sharing.** Organizations, clients and projects, roles, invites with owner-signed membership certificates, read-only access, and key rotation when someone is revoked or offboarded.
 - **Item types.** Logins, authenticator (TOTP) codes, recovery codes, API keys, SSH keys, server and database credentials, secure notes, and documents, with custom fields and encrypted attachments.

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Arevei Vault — the password manager for a company of one</title>
-  <meta name="description" content="Every key to your company in one vault only you can open. Logins, 2FA codes, recovery codes, API keys and SSH keys, encrypted on your device. Built for solo founders.">
+  <meta name="description" content="Every key to your company in one vault only you can open: logins, 2FA and recovery codes, API and SSH keys, encrypted on your device. For solo founders.">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#0a0a0a">
   <meta property="og:title" content="Arevei Vault — every key to your company, one vault only you can open">
@@ -242,13 +242,13 @@
         <div class="security-intro">
           <svg class="security-mark" width="56" height="56" aria-hidden="true"><use href="#mark"/></svg>
           <h2 id="security-h">We can't read your vault. That's the point.</h2>
-          <p class="section-lede">Everything is encrypted on your device before it's sent. Our servers only ever store scrambled data, including your item names and URLs. If our database leaked tomorrow, it would contain nothing anyone could use.</p>
+          <p class="section-lede">Everything is encrypted on your device before it's sent. Our servers only ever store scrambled data, including your item names and URLs. If our database leaked tomorrow, it would hold only encrypted data, and opening any of it would mean guessing your master password.</p>
         </div>
         <ol class="pillars">
           <li>
             <span class="num" aria-hidden="true">01</span>
-            <h3>Two secrets, not one.</h3>
-            <p>Your vault opens with your master password plus a Secret Key that only exists on your devices and your printed Emergency Kit. A stolen database is useless without both.</p>
+            <h3>Slow to guess, by design.</h3>
+            <p>Your master password is stretched with Argon2id, which makes every guess slow and memory-hungry. Signing in also takes a 6-digit code from your authenticator app.</p>
           </li>
           <li>
             <span class="num" aria-hidden="true">02</span>
@@ -262,7 +262,7 @@
           </li>
         </ol>
         <p class="footnote"><span class="mono">Argon2id</span> key derivation · <span class="mono">XChaCha20-Poly1305</span> encryption with a separate key per item · <span class="mono">OPAQUE</span> sign-in · mandatory two-factor login · strict Content Security Policy</p>
-        <p class="honest"><svg class="ic" aria-hidden="true"><use href="#i-key"/></svg><span>Because only you hold the keys, we can't reset your master password. Keep your Emergency Kit somewhere safe.</span></p>
+        <p class="honest"><svg class="ic" aria-hidden="true"><use href="#i-key"/></svg><span>Because only you hold the keys, we can't reset your master password. Create a recovery code in Settings so a forgotten one can be replaced.</span></p>
       </div>
     </section>
 
@@ -337,7 +337,7 @@
       <div class="wrap">
         <h2 id="start-h" class="center">Set up in 10 minutes. Sleep better tonight.</h2>
         <ol class="steps">
-          <li><h3>Create your vault.</h3><p>Pick a strong master password. We'll give you a Secret Key and a printable Emergency Kit.</p></li>
+          <li><h3>Create your vault.</h3><p>Pick a strong master password. We'll give you a printable Emergency Kit with your backup codes.</p></li>
           <li><h3>Turn on two-factor sign-in.</h3><p>Scan one QR code with your phone.</p></li>
           <li><h3>Bring your passwords over.</h3><p>Import from Chrome, Bitwarden, 1Password or LastPass.</p></li>
           <li><h3>Add the browser extension.</h3><p>Autofill on the sites you use every day, and stop your browser asking to save passwords.</p><!--edge--><a class="btn btn-ghost btn-sm" href="{{EDGE_EXTENSION_URL}}" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>Add to Edge</a><!--/edge--><!--ext--><a class="btn btn-ghost btn-sm" href="{{EXTENSION_URL}}" target="_blank" rel="noopener"><svg class="ic" aria-hidden="true"><use href="#i-chrome"/></svg>Add to Chrome</a><!--/ext--><a class="btn btn-ghost btn-sm" href="install-extension.html"><svg class="ic" aria-hidden="true"><use href="#i-download"/></svg>Install from GitHub</a></li>
@@ -412,11 +412,11 @@
         <div class="faq">
           <details>
             <summary>What happens if I forget my master password?</summary>
-            <p>We can't reset it, because we never have it. Your Emergency Kit holds your Secret Key; the master password is the one thing only you know. Write it down and keep the kit somewhere safe.</p>
+            <p>We can't reset it, because we never have it. If you created a recovery code in Settings, you can use it to set a new one. Without a recovery code your Personal Vault can't be recovered, so choose a password you will remember.</p>
           </details>
           <details>
             <summary>What if I lose my laptop?</summary>
-            <p>Your vault is encrypted and locks itself. Sign out the lost device from Settings, then sign in on a new one with your master password, Secret Key and 2FA code.</p>
+            <p>Your vault is encrypted and locks itself. Sign out the lost device from Settings, then sign in on a new one with your email, master password and 2FA code.</p>
           </details>
           <details>
             <summary>Why not just use Chrome's password manager?</summary>

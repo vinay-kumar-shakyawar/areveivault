@@ -231,6 +231,20 @@ export function Sidebar({ view, onNavigate }: { view: View; onNavigate: (v: View
           <Lock aria-hidden />
           Lock now
         </button>
+        <nav aria-label="Help and legal" className="flex flex-wrap gap-x-3 gap-y-1 px-3 pb-1 pt-2 text-[12px] text-muted">
+          <a className="hover:text-fg" href="/welcome/docs" target="_blank" rel="noopener">
+            Help Center
+          </a>
+          <a className="hover:text-fg" href="/support" target="_blank" rel="noopener">
+            Get help
+          </a>
+          <a className="hover:text-fg" href="/privacy" target="_blank" rel="noopener">
+            Privacy
+          </a>
+          <a className="hover:text-fg" href="/terms" target="_blank" rel="noopener">
+            Terms
+          </a>
+        </nav>
       </div>
       <Modal
         open={!!creating}

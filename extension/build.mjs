@@ -129,7 +129,8 @@ const manifest = {
   name: E2E ? "Arevei Vault (E2E TEST BUILD)" : "Arevei Vault",
   version: pkg.version,
   description: "Zero-knowledge password manager for Arevei: save, autofill and generate passwords and one-time codes.",
-  minimum_chrome_version: "116",
+  // 119: match_origin_as_fallback (content script in about:blank / data: frames).
+  minimum_chrome_version: "119",
   icons,
   action: { default_popup: "popup.html", default_title: "Arevei Vault", default_icon: { 16: icons[16], 32: icons[32] } },
   background: { service_worker: "sw.js", type: "module" },
@@ -143,7 +144,7 @@ const manifest = {
       run_at: "document_idle",
     },
   ],
-  permissions: ["storage", "scripting", "contextMenus", "offscreen", "alarms", "idle", "activeTab"],
+  permissions: ["storage", "scripting", "contextMenus", "offscreen", "alarms", "idle"],
   optional_permissions: ["privacy"],
   host_permissions: ["<all_urls>"],
   commands: {
